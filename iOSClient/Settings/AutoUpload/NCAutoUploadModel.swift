@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+import CoreLocation
 import UIKit
 import Photos
 import NextcloudKit
@@ -40,6 +41,15 @@ class NCAutoUploadModel: ObservableObject, ViewOnAppearHandling {
     var autoUploadTimespan: AutoUploadTimespan { autoUploadAllPhotos ? .allPhotos : .fromDate }
     /// Whether Photos permissions have been granted or not.
     @Published var photosPermissionsGranted = true
+<<<<<<< HEAD
+=======
+    /// Whether background location auto upload is enabled and has `Always` authorization.
+    @Published private(set) var locationAutoUploadPermissionGranted = false
+    @Published private(set) var isRequestingLocationAuthorization = false
+    @Published var showLocationExplanation = false
+    @Published var showLocationSettings = false
+    private let locationExplanationShownKey = "locationExplanationShown"
+>>>>>>> 89fce45cf72922d06bbb6f05d6d659d1465c1d8e
     /// Whether the experimental PhotoKit background upload extension is enabled.
     @Published var backgroundUploadExtensionEnabled: Bool = false
 
@@ -232,8 +242,7 @@ class NCAutoUploadModel: ObservableObject, ViewOnAppearHandling {
             }
 
             if newValue {
-                if #available(iOS 27, *),
-                   await hasUnresolvedAutoUploadTransfers(account: accountIdentifier) {
+                if #available(iOS 27, *) {
                     await cancelAutoUploadTransfers(account: accountIdentifier)
                     guard !(await hasUnresolvedAutoUploadTransfers(account: accountIdentifier)) else {
                         autoUploadStart = false
@@ -270,9 +279,6 @@ class NCAutoUploadModel: ObservableObject, ViewOnAppearHandling {
                 await database.setAutoUploadStartAsync(false, account: accountIdentifier)
                 await cancelAutoUploadTransfers(account: accountIdentifier)
 
-                if #available(iOS 27, *) {
-                    _ = await NCBackgroundUploadExtensionManager.shared.disableIfIdle()
-                }
                 autoUploadSinceDate = database.getTableAccount(account: accountIdentifier)?.autoUploadSinceDate
                 isChangingAutoUpload = false
             }
@@ -285,19 +291,12 @@ class NCAutoUploadModel: ObservableObject, ViewOnAppearHandling {
             account,
             NCGlobal.shared.selectorUploadAutoUpload
         ))
-        if !remaining.isEmpty { return true }
-        if #available(iOS 27, *) {
-            return NCBackgroundUploadExtensionManager.shared.hasOutstandingUploadJobs()
-        }
-        return false
+        // Realm owns the transfer state; leftover PhotoKit jobs alone must not block reactivation.
+        return !remaining.isEmpty
     }
 
     private func cancelAutoUploadTransfers(account: String) async {
         await database.requestBackgroundAutoUploadCancellationAsync(account: account)
-
-        if #available(iOS 27, *) {
-            await NCBackgroundUploadExtensionManager.shared.cancelUploads(account: account)
-        }
 
         let predicate = NSPredicate(
             format: "account == %@ AND sessionSelector == %@ AND backgroundUploadJobIdentifier == '' AND status != %d",
@@ -312,6 +311,12 @@ class NCAutoUploadModel: ObservableObject, ViewOnAppearHandling {
 
         for metadata in metadatas {
             await NCNetworking.shared.cancelTask(metadata: metadata)
+        }
+        // Cancellation is requested above; discard transfer rows without waiting for callbacks.
+        await database.deleteMetadataAsync(predicate: predicate)
+
+        if #available(iOS 27, *) {
+            await NCBackgroundUploadExtensionManager.shared.cancelUploads(account: account)
         }
     }
 
@@ -385,6 +390,53 @@ class NCAutoUploadModel: ObservableObject, ViewOnAppearHandling {
         }
     }
 
+<<<<<<< HEAD
+=======
+    /// Handles user changes to the background location preference.
+    func handleLocationChange(newValue: Bool) {
+        guard !isRequestingLocationAuthorization else { return }
+        guard newValue else {
+            NCPreferences().location = false
+            locationAutoUploadPermissionGranted = false
+            return
+        }
+
+        switch NCBackgroundLocationUploadManager.shared.authorizationStatus {
+        case .authorizedAlways:
+            NCPreferences().location = true
+            locationAutoUploadPermissionGranted = true
+        case .notDetermined:
+            if UserDefaults.standard.bool(forKey: locationExplanationShownKey) {
+                requestLocationAuthorization()
+            } else {
+                showLocationExplanation = true
+            }
+        default:
+            // An upgrade from While Using can leave the status unchanged and produce no delegate callback.
+            showLocationSettings = true
+        }
+    }
+
+    func requestLocationAuthorization() {
+        guard !isRequestingLocationAuthorization else { return }
+
+        UserDefaults.standard.set(true, forKey: locationExplanationShownKey)
+        isRequestingLocationAuthorization = true
+        Task {
+            if await NCBackgroundLocationUploadManager.shared.requestAuthorizationAlwaysAsync() {
+                NCPreferences().location = true
+            }
+            checkPermission()
+            isRequestingLocationAuthorization = false
+        }
+    }
+
+    /// Refreshes `locationAutoUploadPermissionGranted` from the current location authorization status and stored preference.
+    func checkPermission() {
+        let status = NCBackgroundLocationUploadManager.shared.authorizationStatus
+        locationAutoUploadPermissionGranted = (status == .authorizedAlways && NCPreferences().location)
+    }
+>>>>>>> 89fce45cf72922d06bbb6f05d6d659d1465c1d8e
 }
 
 /// An enum that represents the granularity of the subfolders for auto upload
