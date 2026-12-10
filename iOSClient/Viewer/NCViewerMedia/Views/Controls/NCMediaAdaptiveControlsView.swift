@@ -12,6 +12,7 @@ import NextcloudKit
 /// Keep thumbnail visibility outside the media-specific content and information panel.
 struct NCMediaAdaptiveControlsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var model: NCMediaViewerModel
     @ObservedObject var state: NCMediaAdaptiveControlsState
     let makeActionsView: () -> UIView
@@ -22,7 +23,7 @@ struct NCMediaAdaptiveControlsView: View {
         VStack(spacing: NCMediaAdaptiveControlsLayout.spacing) {
             NCMediaAdaptiveActionsHost(
                 makeActionsView: makeActionsView,
-                showsInformation: !isSelectedPageDeleted && model.selectedMetadata?.classFile == NKTypeClassFile.image.rawValue,
+                showsInformation: false,
                 showsAudioOptions: !isSelectedPageDeleted && model.selectedMetadata?.classFile == NKTypeClassFile.audio.rawValue,
                 playbackOptions: model.playbackOptions,
                 fileName: model.selectedMetadata.map { $0.fileNameView.isEmpty ? $0.fileName : $0.fileNameView } ?? ""
@@ -42,7 +43,7 @@ struct NCMediaAdaptiveControlsView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: NCMediaViewerThumbnail.preferredHeight)
+            .frame(height: NCMediaViewerThumbnail.preferredHeight(isRegularWidth: horizontalSizeClass == .regular))
             .ncAdaptiveThumbnailIsland()
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(1)
@@ -62,7 +63,7 @@ struct NCMediaAdaptiveControlsView: View {
     // Audio handles swipes locally outside its slider; keep this common gesture away from seeking.
     // Other media preserve information scrolling/map gestures and the action/thumbnail rows.
     private var isPageSwipeEnabled: Bool {
-        state.isFoldedLayout && state.detailView == nil && model.numberOfPages > 1 && model.selectedMetadata?.classFile != NKTypeClassFile.audio.rawValue
+        state.isFoldedLayout && state.detailView == nil && model.numberOfPages > 1 && model.selectedMetadata?.classFile != NKTypeClassFile.audio.rawValue && model.selectedMetadata?.classFile != NKTypeClassFile.image.rawValue
     }
 
     private var pageSwipe: some Gesture {
@@ -105,7 +106,7 @@ struct NCMediaAdaptiveControlsView: View {
             )
         } else if let metadata = model.selectedMetadata, metadata.classFile == NKTypeClassFile.audio.rawValue {
             NCAudioAdaptiveControlsView(
-                account: metadata.account,
+                playbackProgressTint: model.playbackProgressTint(metadata.account),
                 playbackModel: NCAudioViewerPlaybackRegistry.shared.model(for: metadata.ocId),
                 isSelected: isSelectedAudioReady,
                 canGoPrevious: model.selectedIndex > 0,
@@ -169,8 +170,8 @@ struct NCMediaAdaptiveControlsView: View {
 final class NCMediaAdaptiveControlsState: ObservableObject {
     @Published var detailView: NCMediaViewerDetailView?
     @Published var isFoldedLayout = false
-    /// Retain only the last inspected image's EXIF for its compact summary; no automatic original download.
-    @Published var imageInformation: (ocId: String, exif: ExifData)?
+    /// Retain only the visible image's EXIF; the model owns original downloads in the buffer.
+    @Published var imageInformation: (ocId: String, exif: NCExifData)?
     private struct VideoCoverRegistration {
         let owner: UUID
         let controls: NCVideoPlaybackCoverPresentation
@@ -386,7 +387,7 @@ struct NCMediaAdaptiveLayoutHost: UIViewControllerRepresentable {
         controller.adaptiveControlsView = adaptiveControlsView
         controller.onLayoutModeChanged = onLayoutModeChanged
         controller.loadViewIfNeeded()
-        controller.layoutView.isLayoutEnabled = NCMediaAdaptiveLayoutConfiguration.isAdaptiveLayoutEnabled && supportsAdaptiveLayout
+        controller.layoutView.isLayoutEnabled = supportsAdaptiveLayout
     }
 }
 
@@ -491,7 +492,7 @@ private final class NCMediaNormalControlsContainerView: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !model.isChromeHidden, model.numberOfPages > 1,
-              point.y >= bounds.height - NCMediaViewerThumbnail.preferredHeight - 40,
+              point.y >= bounds.height - NCMediaViewerThumbnail.preferredHeight(isRegularWidth: traitCollection.horizontalSizeClass == .regular) - 40,
               point.y <= bounds.height - 40 else {
             return nil
         }
@@ -565,7 +566,7 @@ private extension NCMediaAdaptiveControlsView {
         state.isFoldedLayout = true
         if let metadata = model.selectedMetadata {
             if classFile == NKTypeClassFile.image.rawValue {
-                var exif = ExifData()
+                var exif = NCExifData()
                 exif.make = "Nikon"
                 exif.model = "D800E"
                 exif.iso = 200
@@ -575,7 +576,7 @@ private extension NCMediaAdaptiveControlsView {
             } else if classFile == NKTypeClassFile.video.rawValue {
                 let presentation = NCVideoPlaybackCoverPresentation(
                     isPlayEnabled: !isLoading, isLoading: isLoading, isLaunchingPlayback: false,
-                    statusMessage: isLoading ? NSLocalizedString("_download_in_progress_", comment: "") : nil,
+                    downloadProgress: isLoading ? 0.42 : nil,
                     onCancel: isLoading ? {} : nil, onPlay: {}
                 )
                 state.setVideoCoverControls(presentation, for: metadata.ocId, owner: UUID())

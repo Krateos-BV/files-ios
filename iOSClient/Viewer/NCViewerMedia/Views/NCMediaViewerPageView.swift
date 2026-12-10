@@ -37,9 +37,7 @@ struct NCMediaViewerPageView: View {
                 .ignoresSafeArea()
 
             switch page.state {
-            case .idle,
-                 .loadingMetadata,
-                 .checkingLocalFile:
+            case .idle:
                 Color.ncViewerBackground(backgroundStyle)
                     .ignoresSafeArea()
 
@@ -52,8 +50,8 @@ struct NCMediaViewerPageView: View {
             case .video(let localURL, let previewURL):
                 videoStateView(localURL: localURL, previewURL: previewURL)
 
-            case .audio(let localURL, let previewURL):
-                audioStateView(localURL: localURL, previewURL: previewURL)
+            case .audio(let url, let previewURL):
+                audioStateView(url: url, previewURL: previewURL)
 
             case .downloading(let previewURL, let progress):
                 downloadingStateView(previewURL: previewURL, progress)
@@ -69,6 +67,16 @@ struct NCMediaViewerPageView: View {
 
             case .failed(let previewURL, let message):
                 failedStateView(previewURL: previewURL, message)
+            }
+        }
+        .overlay {
+            if page.isPreparingEdit, isSelected {
+                ProgressView()
+                    .tint(.white)
+                    .padding(12)
+                    .background(.black.opacity(0.65), in: Circle())
+                    .accessibilityLabel(Text(NSLocalizedString("_download_in_progress_", comment: "")))
+                    .allowsHitTesting(false)
             }
         }
         .background(Color.ncViewerBackground(backgroundStyle))
@@ -183,8 +191,8 @@ struct NCMediaViewerPageView: View {
                 onAutoPlayConsumed: consumeAutoPlayIfNeeded,
                 onToggleChrome: onToggleChrome,
                 onClose: onClose,
-                downloadVideo: {
-                    try await model.downloadVideoForPlayback(metadata)
+                downloadVideo: { onProgress in
+                    try await model.downloadVideoForPlayback(metadata, onProgress: onProgress)
                 },
                 cancelVideoDownload: {
                     await model.cancelVideoDownload(for: metadata.ocId)
@@ -198,13 +206,14 @@ struct NCMediaViewerPageView: View {
     }
 
     @ViewBuilder
-    private func audioStateView(localURL: URL, previewURL: URL?) -> some View {
+    private func audioStateView(url: URL, previewURL: URL?) -> some View {
         if let metadata = page.metadata {
             NCAudioViewerContentView(
                 metadata: metadata,
-                localURL: localURL,
+                url: url,
                 previewURL: previewURL,
                 backgroundStyle: backgroundStyle,
+                playbackProgressTint: model.playbackProgressTint(metadata.account),
                 navigationBar: navigationBar,
                 canGoPrevious: canGoPrevious,
                 canGoNext: canGoNext,
@@ -260,7 +269,7 @@ struct NCMediaViewerPageView: View {
                 videoStateView(localURL: localURL, previewURL: previewURL)
 
             case NKTypeClassFile.audio.rawValue:
-                audioStateView(localURL: localURL, previewURL: previewURL)
+                audioStateView(url: localURL, previewURL: previewURL)
 
             default:
                 imageContentView(previewURL: previewURL, localURL: localURL, livePhotoURL: nil, backgroundStyle: backgroundStyle)
@@ -290,7 +299,6 @@ struct NCMediaViewerPageView: View {
                 isPlayEnabled: false,
                 isLoading: false,
                 isLaunchingPlayback: false,
-                statusMessage: nil,
                 onCancel: nil,
                 onToggleChrome: onToggleChrome,
                 onPlay: { }
@@ -345,7 +353,6 @@ struct NCMediaViewerPageView: View {
                 fullURL: localURL,
                 videoURL: livePhotoURL,
                 backgroundStyle: backgroundStyle,
-                topOverlayInset: livePhotoTopOverlayInset,
                 initialZoomState: page.imageZoomState,
                 onZoomChanged: onZoomChanged,
                 onZoomStateChanged: { page.imageZoomState = $0 },
@@ -355,13 +362,6 @@ struct NCMediaViewerPageView: View {
                     }
 
                     return await model.downloadLivePhotoResources(for: metadata)
-                },
-                cancelResourceDownload: {
-                    guard let metadata = page.metadata else {
-                        return
-                    }
-
-                    model.cancelLivePhotoResourceDownload(for: metadata)
                 }
             )
             .background(Color.ncViewerBackground(backgroundStyle))
@@ -436,18 +436,5 @@ struct NCMediaViewerPageView: View {
              .custom:
             return .secondary
         }
-    }
-
-    // MARK: - Helpers
-
-    private var livePhotoTopOverlayInset: CGFloat {
-        let windowScene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-
-        let window = windowScene?.windows.first { $0.isKeyWindow }
-        let safeTop = window?.safeAreaInsets.top ?? 0
-
-        return safeTop + 44 + 8
     }
 }

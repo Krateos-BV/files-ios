@@ -214,7 +214,6 @@ extension NCSectionFirstHeader: UICollectionViewDataSource {
             cell.image.image = nil
             cell.labelInfo.text = nil
             cell.labelFilename.text = nil
-            cell.labelExtensionFilename.text = nil
             return cell
         }
 
@@ -250,12 +249,7 @@ extension NCSectionFirstHeader: UICollectionViewDataSource {
                 }
 
                 cell.metadata = metadata
-                cell.setBidiSafeFilename(
-                    metadata.fileNameView,
-                    isDirectory: metadata.directory,
-                    titleLabel: cell.labelFilename,
-                    extensionLabel: cell.labelExtensionFilename
-                )
+                cell.labelFilename.setFilename(metadata.fileNameView, isDirectory: metadata.directory)
 
                 let hasDocumentPreview = metadata.hasPreview &&
                 metadata.classFile == NKTypeClassFile.document.rawValue
@@ -406,6 +400,21 @@ extension NCSectionFirstHeader: UICollectionViewDelegate {
         })
 #endif
     }
+
+    // Report long-press menus to the monitor, so reloads wait until the menu is closed.
+    func collectionView(_ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+        NCMenuPresentationMonitor.shared.menuWillShow(collectionView)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
+        if let animator {
+            animator.addCompletion {
+                NCMenuPresentationMonitor.shared.menuDidHide(collectionView)
+            }
+        } else {
+            NCMenuPresentationMonitor.shared.menuDidHide(collectionView)
+        }
+    }
 }
 
 extension NCSectionFirstHeader: UICollectionViewDelegateFlowLayout {
@@ -424,15 +433,6 @@ extension NCSectionFirstHeader: NCRecommendationsCellDelegate {
             return
         }
         button.menu = NCContextMenuMain(metadata: metadata, viewController: viewController, controller: self.controller, sender: sender).viewMenu(showViewInFolder: true)
-#endif
-    }
-
-    func onMenuIntent(with metadata: tableMetadata?) {
-#if !EXTENSION
-        Task {
-            let collectionViewCommon = (self.viewController as? NCCollectionViewCommon)
-            await collectionViewCommon?.debouncerReloadData.pause()
-        }
 #endif
     }
 }

@@ -27,7 +27,11 @@ struct NCAutoUploadView: View {
     }
 
     private var areSettingsDisabled: Bool {
-        model.autoUploadStart || model.isChangingAutoUpload || isAutoUploadUnavailable
+        model.autoUploadStart || isWiFiOnlyDisabled
+    }
+
+    private var isWiFiOnlyDisabled: Bool {
+        model.isChangingAutoUpload || isAutoUploadUnavailable
     }
 
     var body: some View {
@@ -38,7 +42,6 @@ struct NCAutoUploadView: View {
                 noPermissionsView
             }
         }
-        .hideTopScrollEdgeEffect()
         .navigationBarTitle(NSLocalizedString("_auto_upload_folder_", comment: ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -69,6 +72,24 @@ struct NCAutoUploadView: View {
         }
         .alert(model.error, isPresented: $model.showErrorAlert) {
             Button(NSLocalizedString("_ok_", comment: ""), role: .cancel) {}
+        }
+        .alert(NSLocalizedString("_background_location_access_title_", comment: ""), isPresented: $model.showLocationExplanation) {
+            Button(NSLocalizedString("_continue_", comment: "")) {
+                model.requestLocationAuthorization()
+            }
+            Button(NSLocalizedString("_cancel_", comment: ""), role: .cancel) {}
+        } message: {
+            Text(NSLocalizedString("_background_location_access_message_", comment: ""))
+        }
+        .alert(NSLocalizedString("_enable_background_location_title_", comment: ""), isPresented: $model.showLocationSettings) {
+            Button(NSLocalizedString("_open_settings_", comment: "")) {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button(NSLocalizedString("_cancel_", comment: ""), role: .cancel) {}
+        } message: {
+            Text(NSLocalizedString("_enable_background_location_message_", comment: ""))
         }
         .sheet(isPresented: $showUploadFolder) {
             SelectView(
@@ -248,7 +269,11 @@ struct NCAutoUploadView: View {
                     Text(autoUploadTimespanDescription)
                         .font(.footnote)
                 })
+            }
+            .disabled(areSettingsDisabled)
+            .opacity(areSettingsDisabled ? 0.5 : 1)
 
+            Group {
                 Section(content: {
                     Toggle(
                         NSLocalizedString("_autoupload_photos_", comment: ""),
@@ -269,6 +294,8 @@ struct NCAutoUploadView: View {
 
                         model.handleAutoUploadImageChange(newValue: newValue)
                     }
+                    .disabled(areSettingsDisabled)
+                    .opacity(areSettingsDisabled ? 0.5 : 1)
 
                     if model.autoUploadImage {
                         Toggle(
@@ -288,6 +315,9 @@ struct NCAutoUploadView: View {
                                 newValue: newValue
                             )
                         }
+                        // Only changes the network used, so it stays editable while auto upload is active.
+                        .disabled(isWiFiOnlyDisabled)
+                        .opacity(isWiFiOnlyDisabled ? 0.5 : 1)
                     }
                 })
 
@@ -311,6 +341,8 @@ struct NCAutoUploadView: View {
 
                         model.handleAutoUploadVideoChange(newValue: newValue)
                     }
+                    .disabled(areSettingsDisabled)
+                    .opacity(areSettingsDisabled ? 0.5 : 1)
 
                     if model.autoUploadVideo {
                         Toggle(
@@ -330,9 +362,14 @@ struct NCAutoUploadView: View {
                                 newValue: newValue
                             )
                         }
+                        // Only changes the network used, so it stays editable while auto upload is active.
+                        .disabled(isWiFiOnlyDisabled)
+                        .opacity(isWiFiOnlyDisabled ? 0.5 : 1)
                     }
                 })
+            }
 
+            Group {
                 Section(content: {
                     Toggle(
                         NSLocalizedString(
@@ -392,6 +429,41 @@ struct NCAutoUploadView: View {
                     )
                     .font(.footnote)
                 })
+<<<<<<< HEAD
+=======
+
+                if !model.usesPhotoKitAutoUpload {
+                    Section(content: {
+                        Toggle(
+                            NSLocalizedString(
+                                "_enable_background_location_title_",
+                                comment: ""
+                            ),
+                            isOn: Binding(
+                                get: { model.locationAutoUploadPermissionGranted },
+                                set: { model.handleLocationChange(newValue: $0) }
+                            )
+                        )
+                        .font(.body)
+                        .tint(
+                            Color(
+                                NCBrandColor.shared.getElement(
+                                    account: model.session.account
+                                )
+                            )
+                        )
+                        .disabled(model.isRequestingLocationAuthorization)
+                    }, footer: {
+                        Text(
+                            NSLocalizedString(
+                                "_enable_background_location_footer_",
+                                comment: ""
+                            )
+                        )
+                        .font(.footnote)
+                    })
+                }
+>>>>>>> 6966671ae80e21305be7a493b3edbcc8241cc0af
             }
             .disabled(areSettingsDisabled)
             .opacity(areSettingsDisabled ? 0.5 : 1)

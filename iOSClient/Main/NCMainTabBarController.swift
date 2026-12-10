@@ -36,6 +36,7 @@ class NCMainTabBarController: UITabBarController {
     override var selectedViewController: UIViewController? {
         didSet {
             NotificationCenter.default.post(name: NCSidebarView.selectionChanged, object: self)
+            updateTabBarMinimizeBehavior()
         }
     }
 
@@ -63,6 +64,7 @@ class NCMainTabBarController: UITabBarController {
         configureTabBarItems()
         configureTabBarAppearance()
         configureSidebarGesture()
+        updateTabBarMinimizeBehavior()
 
         NotificationCenter.default.addObserver(forName: NSNotification.Name(rawValue: self.global.notificationCenterChangeTheming), object: nil, queue: .main) { [weak self] notification in
             if let userInfo = notification.userInfo as? NSDictionary,
@@ -114,6 +116,22 @@ class NCMainTabBarController: UITabBarController {
 
         tabBar.standardAppearance = appearance
         tabBar.scrollEdgeAppearance = appearance
+    }
+
+    /// On iOS 26 and later, collapses the tab bar to a small button while the
+    /// Media or Albums grid scrolls down, leaving more room for the photos.
+    /// Tapping the button (or scrolling back up to the top) expands it again.
+    ///
+    /// The behavior belongs to the whole tab bar controller, not to one tab,
+    /// so it is switched on only while Media or Albums is selected. The other tabs are
+    /// used for navigation and keep the system default (`.automatic`), as before.
+    func updateTabBarMinimizeBehavior() {
+        guard #available(iOS 26.0, *) else { return }
+        let isPhotoGrid = selectedViewController is NCMediaNavigationController || selectedViewController is NCAlbumsNavigationController
+        let behavior: UITabBarController.MinimizeBehavior = isPhotoGrid ? .onScrollDown : .automatic
+        if tabBarMinimizeBehavior != behavior {
+            tabBarMinimizeBehavior = behavior
+        }
     }
 
     /// Browse keeps a fixed identity while displaying the selected sidebar section.
@@ -238,7 +256,10 @@ class NCMainTabBarController: UITabBarController {
         }
         return serverUrl
     }
+}
 
+extension UITabBarController {
+    /// Hides the tab bar, animated on iOS 18 and later.
     func hide() {
         if #available(iOS 18.0, *) {
             setTabBarHidden(true, animated: true)
@@ -247,6 +268,7 @@ class NCMainTabBarController: UITabBarController {
         }
     }
 
+    /// Shows the tab bar, animated on iOS 18 and later.
     func show() {
         if #available(iOS 18.0, *) {
             setTabBarHidden(false, animated: true)
@@ -257,6 +279,18 @@ class NCMainTabBarController: UITabBarController {
 }
 
 extension NCMainTabBarController: UITabBarControllerDelegate {
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+        // Re-tapping Browse while it shows another sidebar section returns to All Files.
+        guard viewController === selectedViewController,
+              selectedIndex == 0,
+              let filesNavigationController,
+              viewController !== filesNavigationController || filesNavigationController.personalFilesOnly else { return true }
+
+        openSidebarFiles(personalFilesOnly: false)
+
+        return false
+    }
+
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         // Browse retains the sidebar destination, personal filter and folder stack when switching tabs.
         if previousIndex == tabBarController.selectedIndex {
@@ -264,6 +298,7 @@ extension NCMainTabBarController: UITabBarControllerDelegate {
         }
         previousIndex = tabBarController.selectedIndex
         NotificationCenter.default.post(name: NCSidebarView.selectionChanged, object: self)
+        updateTabBarMinimizeBehavior()
     }
 
     private func scrollToTop(viewController: UIViewController) {

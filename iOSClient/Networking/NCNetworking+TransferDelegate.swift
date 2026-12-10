@@ -58,12 +58,16 @@ extension NCNetworking: NCTransferDelegate {
 
             switch selector {
             case NCGlobal.shared.selectorLoadFileQuickLook:
+                guard metadata.isModifiableWithQuickLook else { return }
 
                 let fileNamePath = self.utilityFileSystem.getDirectoryProviderStorageOcId(metadata.ocId,
                                                                                           fileName: metadata.fileNameView,
                                                                                           userId: metadata.userId,
                                                                                           urlBase: metadata.urlBase)
-                let fileNameTemp = NSTemporaryDirectory() + metadata.fileNameView
+                // One stable copy per photo, so repeated edits overwrite it instead of piling up.
+                let directoryTemp = NSTemporaryDirectory() + "QuickLookEdit/" + metadata.ocId
+                try? FileManager.default.createDirectory(atPath: directoryTemp, withIntermediateDirectories: true)
+                let fileNameTemp = directoryTemp + "/" + metadata.fileNameView
                 let viewerQuickLook = NCViewerQuickLook(with: URL(fileURLWithPath: fileNameTemp), isEditingEnabled: true, metadata: metadata)
                 if let image = UIImage(contentsOfFile: fileNamePath) {
                     if let data = image.jpegData(compressionQuality: 1) {
@@ -228,10 +232,11 @@ extension NCNetworking: NCTransferDelegate {
         let resultsFile = await NextcloudKit.shared.getFileFromFileIdAsync(fileId: fileId, account: account)
 
         guard resultsFile.error == .success, let file = resultsFile.file else {
+            let error = resultsFile.error == .success ? NKError(errorCode: NCGlobal.shared.errorResourceNotFound, errorDescription: "File not found") : resultsFile.error
+
             Task {
                 await showErrorBanner(windowScene: windowScene,
-                                      text: resultsFile.error.errorDescription,
-                                      errorCode: resultsFile.error.errorCode)
+                                      error: error)
             }
             return
         }
