@@ -192,9 +192,9 @@ final class NCVideoAdaptiveControlsView: UIView, NCVideoPlaybackControls {
         ])
     }
 
-    func setFileName(_ name: String, account: String = "") {
+    func setFileName(_ name: String, playbackProgressTint: Color = .accentColor) {
         (actionsContainerView.subviews.first as? NCMediaAdaptiveActionsView)?.setFileName(name)
-        if layoutState.account != account { layoutState.account = account }
+        if layoutState.playbackProgressTint != playbackProgressTint { layoutState.playbackProgressTint = playbackProgressTint }
     }
 
     // Adaptive actions are already in the standalone header.
@@ -225,9 +225,10 @@ final class NCVideoAdaptiveControlsView: UIView, NCVideoPlaybackControls {
         var footerHeight: CGFloat = 0
         if let model = pagingModel, let onSelectPage, let controller = pagingFooterController {
             // Same middle-area budget and navigation height as paged image/audio controls.
-            let middleHeight = NCMediaAdaptiveControlsLayout.middleHeight(panelHeight: bounds.height)
+            let isRegularWidth = traitCollection.horizontalSizeClass == .regular
+            let middleHeight = NCMediaAdaptiveControlsLayout.middleHeight(panelHeight: bounds.height, isRegularWidth: isRegularWidth)
             let navigationHeight = NCMediaAdaptiveControlsLayout.navigationHeight(availableHeight: middleHeight)
-            footerHeight = NCMediaAdaptiveControlsLayout.footerHeight(navigationHeight: navigationHeight)
+            footerHeight = NCMediaAdaptiveControlsLayout.footerHeight(navigationHeight: navigationHeight, isRegularWidth: isRegularWidth)
             if controller.rootView.navigationHeight != navigationHeight {
                 controller.rootView = NCMediaAdaptivePagingFooterView(model: model, navigationHeight: navigationHeight, onSelectPage: onSelectPage)
             }
@@ -450,7 +451,7 @@ private struct NCVideoAdaptiveControlsSwiftUIView: View {
                 }
             )
             .disabled(!state.isSeekingEnabled)
-            .tint(Color.ncViewerPlaybackProgressTint(account: layoutState.account))
+            .tint(layoutState.playbackProgressTint)
             .opacity(state.isSeekingEnabled ? 1 : 0.45)
 
             timeLabel(state.remainingText.trimmingCharacters(in: CharacterSet(charactersIn: "−-")))
@@ -488,7 +489,7 @@ private struct NCVideoAdaptiveControlsSwiftUIView: View {
                     }
                     .buttonStyle(.plain)
 
-                    NCVideoAirPlayRoutePickerView()
+                    NCAirPlayRoutePickerView()
                         .frame(width: NCMediaAdaptiveControlsLayout.actionsHeight, height: NCMediaAdaptiveControlsLayout.actionsHeight)
                         .ncAdaptiveControlSurface(shape: RoundedRectangle(cornerRadius: 12))
 

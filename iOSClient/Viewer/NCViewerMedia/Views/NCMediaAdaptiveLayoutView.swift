@@ -4,12 +4,6 @@
 
 import UIKit
 
-/// Single experimental switch for images, audio and both video engines. See ../README.md.
-enum NCMediaAdaptiveLayoutConfiguration {
-    /// Keep disabled for TestFlight regression checks of the normal viewer before enabling the experiment.
-    static let isAdaptiveLayoutEnabled = false
-}
-
 /// Arranges the same media surface above the fold and independent controls below it.
 /// Without an active horizontal division, the normal controls remain visible.
 final class NCMediaAdaptiveLayoutView: UIView {
@@ -17,10 +11,10 @@ final class NCMediaAdaptiveLayoutView: UIView {
     private let normalControlsView: UIView
     private let makeAdaptiveControlsView: () -> UIView?
     private var adaptiveControlsView: UIView?
+    private var foldSeparatorView: UIView?
     private var normalLayoutConstraints: [NSLayoutConstraint] = []
 
-    /// Container eligibility, inherited from the central switch and selected media type.
-    /// Image/video-cover paging disables it for unsupported media types without changing the feature switch.
+    /// Container eligibility. Image/video-cover paging disables it for unsupported media types.
     var isLayoutEnabled: Bool {
         didSet {
             guard isLayoutEnabled != oldValue else {
@@ -46,7 +40,7 @@ final class NCMediaAdaptiveLayoutView: UIView {
     init(
         mediaView: UIView,
         normalControlsView: UIView,
-        isLayoutEnabled: Bool = NCMediaAdaptiveLayoutConfiguration.isAdaptiveLayoutEnabled,
+        isLayoutEnabled: Bool = true,
         adaptiveControlsView: @escaping () -> UIView?
     ) {
         self.mediaView = mediaView
@@ -95,6 +89,11 @@ final class NCMediaAdaptiveLayoutView: UIView {
         updateLayout(divisionFrames: divisionFrames)
     }
 
+    /// In DUO, touches in the information panel belong to its scroll view and map.
+    func allowsDismissGesture(at point: CGPoint) -> Bool {
+        !isFoldedLayout || mediaView.frame.contains(point)
+    }
+
     func updateLayout(divisionFrames: [CGRect]) {
         let activeDivisionFrames = isLayoutEnabled ? divisionFrames : []
         let division = activeDivisionFrames
@@ -124,6 +123,13 @@ final class NCMediaAdaptiveLayoutView: UIView {
         if let division = foldedDivision {
             mediaView.frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: division.minY - bounds.minY)
             adaptiveControlsView?.frame = CGRect(x: bounds.minX, y: division.maxY, width: bounds.width, height: bounds.maxY - division.maxY)
+            if foldSeparatorView == nil {
+                let separator = NCFoldSeparator.makeContentView()
+                addSubview(separator)
+                foldSeparatorView = separator
+            }
+            foldSeparatorView?.frame = CGRect(x: bounds.minX, y: division.midY - NCFoldSeparator.height / 2,
+                                               width: bounds.width, height: NCFoldSeparator.height)
         } else if isLayoutEnabled {
             mediaView.frame = bounds
             adaptiveControlsView?.frame = bounds
@@ -136,6 +142,7 @@ final class NCMediaAdaptiveLayoutView: UIView {
 
         normalControlsView.isHidden = isFolded
         adaptiveControlsView?.isHidden = !isFolded
+        foldSeparatorView?.isHidden = !isFolded
         isFoldedLayout = isFolded
         onLayoutModeChanged?(isFolded)
     }

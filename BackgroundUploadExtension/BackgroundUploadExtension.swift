@@ -29,11 +29,19 @@ final class BackgroundUploadExtension: PHBackgroundResourceUploadJobExtension {
     private static let processingCoordinator = ProcessingCoordinator()
 
     enum MetadataState: Sendable {
-        case uploading(jobIdentifier: String, incrementRetryCount: Bool)
+        case uploading(jobIdentifier: String)
         case pendingRetry
         case manualRetryRequired
-        case failed(message: String, errorCode: Int)
+        case failed(NKError)
         case completed
+    }
+
+    /// Whether a failed upload may be retried automatically and, if not, why.
+    enum UploadFailureOutcome: Sendable {
+        case retry
+        case authenticationRequired
+        case retryLimitReached
+        case queueSuspended
     }
 
     let global = NCGlobal.shared
@@ -43,7 +51,7 @@ final class BackgroundUploadExtension: PHBackgroundResourceUploadJobExtension {
     let preferences = NCPreferences()
     let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BackgroundUploadExtension", category: NCGlobal.shared.logTagBackgroundUpload)
     // One initial upload followed by at most two automatic retry attempts.
-    let maximumBackgroundUploadAttempts = 3
+    let maximumBackgroundUploadAttempts = NCBackgroundUploadExtensionManager.maximumBackgroundUploadAttempts
     // Suspend the account after this many distinct assets fail without an intervening success.
     let maximumConsecutiveBackgroundUploadFailures = 3
     private let isDatabaseAvailable: Bool
@@ -112,6 +120,8 @@ final class BackgroundUploadExtension: PHBackgroundResourceUploadJobExtension {
                 madeProgress = true
             }
 
+            await NCBackgroundUploadExtensionManager.shared.reconcileMissingUploadJobs()
+
             if let account {
                 // Link completed Live Photo pairs unless a previous failure suspended the account queue.
                 if !preferences.isBackgroundUploadSuspended(account: account.account) {
@@ -147,7 +157,7 @@ final class BackgroundUploadExtension: PHBackgroundResourceUploadJobExtension {
             }
 
             // Keep the extension scheduled while this pass progressed or PhotoKit still owns active jobs.
-            let hasActiveJobs = hasActiveUploadJobs()
+            let hasActiveJobs = NCBackgroundUploadExtensionManager.shared.hasOutstandingUploadJobs()
             let result: PHBackgroundResourceUploadProcessingResult = madeProgress || hasActiveJobs ? .processing : .completed
 
             logInfo("processJobs end, madeProgress: \(madeProgress), hasActiveJobs: \(hasActiveJobs)")

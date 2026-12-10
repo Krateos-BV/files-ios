@@ -9,14 +9,18 @@ import NextcloudKit
 /// Model bindings shared by normal and adaptive layouts for every media type.
 /// The caller owns visibility and spacing; this view never hides with the media controls.
 struct NCMediaViewerThumbnailStrip: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var model: NCMediaViewerModel
     var onSelectPage: ((_ index: Int) -> Void)?
 
     var body: some View {
+        let isRegularWidth = horizontalSizeClass == .regular
+
         NCMediaViewerThumbnail(
             selectedIndex: model.selectedIndex,
             numberOfPages: model.numberOfPages,
             reloadRevision: model.thumbnailReloadRevision,
+            isRegularWidth: isRegularWidth,
             metadataProvider: { index in
                 model.metadataForThumbnail(at: index)
             },
@@ -26,11 +30,15 @@ struct NCMediaViewerThumbnailStrip: View {
             previewURLProvider: { metadata in
                 await model.previewURL(for: metadata, ext: NCGlobal.shared.previewExt256)
             },
-            audioLoadProvider: { index in
-                await model.loadPageIfNeeded(index: index)
-            },
             isDeletedProvider: { index in
                 model.isThumbnailDeleted(at: index)
+            },
+            onScrollStateChanged: { isScrolling, index in
+                if isScrolling {
+                    model.beginThumbnailScrubbing()
+                } else {
+                    Task { await model.endThumbnailScrubbing(at: index) }
+                }
             },
             onSelect: { index in
                 if let onSelectPage {
@@ -43,7 +51,7 @@ struct NCMediaViewerThumbnailStrip: View {
             }
         )
         .equatable()
-        .frame(height: NCMediaViewerThumbnail.preferredHeight)
+        .frame(height: NCMediaViewerThumbnail.preferredHeight(isRegularWidth: isRegularWidth))
     }
 }
 
@@ -62,24 +70,33 @@ extension View {
 // MARK: - Layout
 
 private enum NCMediaViewerThumbnailLayout {
+    // Sizes follow the horizontal size class, not the device, so the strip grows
+    // when the scene has room (iPad, unfolded iPhone Duo) and shrinks when it does not.
+
     /// Real square thumbnail image size for non-selected items.
-    static let thumbnailSize: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 45 : 30
+    static func thumbnailSize(isRegularWidth: Bool) -> CGFloat {
+        isRegularWidth ? 45 : 30
+    }
 
     /// Total vertical lane height for each collection view cell.
     /// The selected thumbnail uses this value as its square image size.
-    static let itemContainerHeight: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 60 : 45
+    static func itemContainerHeight(isRegularWidth: Bool) -> CGFloat {
+        isRegularWidth ? 60 : 45
+    }
 
     /// Preferred SwiftUI container height for the thumbnail strip.
-    static var preferredHeight: CGFloat {
-        itemContainerHeight + 10
+    static func preferredHeight(isRegularWidth: Bool) -> CGFloat {
+        itemContainerHeight(isRegularWidth: isRegularWidth) + 10
     }
 
     /// Horizontal spacing between thumbnail cells.
-    static let itemSpacing: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 6 : 3
+    static func itemSpacing(isRegularWidth: Bool) -> CGFloat {
+        isRegularWidth ? 6 : 3
+    }
 
     /// Square thumbnail image size used by the currently selected item.
-    static var selectedThumbnailSize: CGFloat {
-        itemContainerHeight
+    static func selectedThumbnailSize(isRegularWidth: Bool) -> CGFloat {
+        itemContainerHeight(isRegularWidth: isRegularWidth)
     }
 
     /// Extra horizontal width assigned to the selected item.
@@ -92,7 +109,9 @@ private enum NCMediaViewerThumbnailLayout {
     static let thumbnailCacheLimit: Int = 80
 
     /// Number of thumbnails prefetched before and after the current centered item.
-    static let prefetchRadius: Int = UIDevice.current.userInterfaceIdiom == .pad ? 80 : 20
+    static func prefetchRadius(isRegularWidth: Bool) -> Int {
+        isRegularWidth ? 80 : 20
+    }
 }
 
 // MARK: - Thumbnail
@@ -101,28 +120,31 @@ struct NCMediaViewerThumbnail: UIViewRepresentable, Equatable {
     let selectedIndex: Int
     let numberOfPages: Int
     let reloadRevision: Int
-    let metadataProvider: (_ index: Int) -> tableMetadata?
-    let metadataResolver: (_ index: Int) async -> tableMetadata?
-    let previewURLProvider: (_ metadata: tableMetadata) async -> URL?
-    let audioLoadProvider: (_ index: Int) async -> Void
+    let isRegularWidth: Bool
+    let metadataProvider: (_ index: Int) -> NCMediaViewerItem?
+    let metadataResolver: (_ index: Int) async -> NCMediaViewerItem?
+    let previewURLProvider: (_ metadata: NCMediaViewerItem) async -> URL?
     let isDeletedProvider: (_ index: Int) -> Bool
+    var onScrollStateChanged: (_ isScrolling: Bool, _ index: Int) -> Void = { _, _ in }
     let onSelect: (_ index: Int) -> Void
 
-    static var preferredHeight: CGFloat {
-        NCMediaViewerThumbnailLayout.preferredHeight
+    static func preferredHeight(isRegularWidth: Bool) -> CGFloat {
+        NCMediaViewerThumbnailLayout.preferredHeight(isRegularWidth: isRegularWidth)
     }
 
     static func == (lhs: NCMediaViewerThumbnail, rhs: NCMediaViewerThumbnail) -> Bool {
         lhs.selectedIndex == rhs.selectedIndex &&
         lhs.numberOfPages == rhs.numberOfPages &&
-        lhs.reloadRevision == rhs.reloadRevision
+        lhs.reloadRevision == rhs.reloadRevision &&
+        lhs.isRegularWidth == rhs.isRegularWidth
     }
 
     func makeUIView(context: Context) -> UICollectionView {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = NCMediaViewerThumbnailLayout.itemSpacing
-        layout.minimumInteritemSpacing = NCMediaViewerThumbnailLayout.itemSpacing
+        let itemSpacing = NCMediaViewerThumbnailLayout.itemSpacing(isRegularWidth: isRegularWidth)
+        layout.minimumLineSpacing = itemSpacing
+        layout.minimumInteritemSpacing = itemSpacing
         layout.sectionInset = .zero
 
         let collectionView = NCMediaViewerThumbnailCollectionView(frame: .zero, collectionViewLayout: layout)
@@ -139,6 +161,7 @@ struct NCMediaViewerThumbnail: UIViewRepresentable, Equatable {
         collectionView.register(NCMediaViewerThumbnailUICollectionCell.self, forCellWithReuseIdentifier: NCMediaViewerThumbnailUICollectionCell.reuseIdentifier)
 
         context.coordinator.collectionView = collectionView
+        context.coordinator.isRegularWidth = isRegularWidth
         collectionView.onBoundsSizeChanged = { [weak coordinator = context.coordinator] size in
             coordinator?.collectionViewBoundsDidChange(size)
         }
@@ -153,15 +176,20 @@ struct NCMediaViewerThumbnail: UIViewRepresentable, Equatable {
         context.coordinator.metadataProvider = metadataProvider
         context.coordinator.metadataResolver = metadataResolver
         context.coordinator.previewURLProvider = previewURLProvider
-        context.coordinator.audioLoadProvider = audioLoadProvider
         context.coordinator.isDeletedProvider = isDeletedProvider
+        context.coordinator.onScrollStateChanged = onScrollStateChanged
         context.coordinator.onSelect = onSelect
         context.coordinator.syncDisplayedSelectedIndexFromInput()
+        context.coordinator.updateSizeClassIfNeeded(isRegularWidth: isRegularWidth)
 
         context.coordinator.reloadCollectionViewIfNeeded()
         context.coordinator.scrollToSelectedIndexIfNeeded(animated: false)
         context.coordinator.performInitialDeferredCenteringIfNeeded()
         context.coordinator.prefetchAroundDisplayedSelectedIndexIfNeeded()
+    }
+
+    static func dismantleUIView(_ uiView: UICollectionView, coordinator: Coordinator) {
+        coordinator.finishUserThumbnailScroll()
     }
 
     func makeCoordinator() -> Coordinator {
@@ -172,8 +200,8 @@ struct NCMediaViewerThumbnail: UIViewRepresentable, Equatable {
             metadataProvider: metadataProvider,
             metadataResolver: metadataResolver,
             previewURLProvider: previewURLProvider,
-            audioLoadProvider: audioLoadProvider,
             isDeletedProvider: isDeletedProvider,
+            onScrollStateChanged: onScrollStateChanged,
             onSelect: onSelect
         )
     }
@@ -190,11 +218,12 @@ extension NCMediaViewerThumbnail {
         var selectedIndex: Int
         var numberOfPages: Int
         var reloadRevision: Int
-        var metadataProvider: (_ index: Int) -> tableMetadata?
-        var metadataResolver: (_ index: Int) async -> tableMetadata?
-        var previewURLProvider: (_ metadata: tableMetadata) async -> URL?
-        var audioLoadProvider: (_ index: Int) async -> Void
+        var isRegularWidth = false
+        var metadataProvider: (_ index: Int) -> NCMediaViewerItem?
+        var metadataResolver: (_ index: Int) async -> NCMediaViewerItem?
+        var previewURLProvider: (_ metadata: NCMediaViewerItem) async -> URL?
         var isDeletedProvider: (_ index: Int) -> Bool
+        var onScrollStateChanged: (_ isScrolling: Bool, _ index: Int) -> Void
         var onSelect: (_ index: Int) -> Void
 
         weak var collectionView: UICollectionView?
@@ -205,7 +234,6 @@ extension NCMediaViewerThumbnail {
         private var lastCenteredBoundsSize: CGSize = .zero
         private var didPerformInitialDeferredCentering = false
         private var pendingPrefetchIndexes = Set<Int>()
-        private var loadedAudioIndexes = Set<Int>()
         private var indexesWithoutPreview = Set<Int>()
         private var displayedSelectedIndex: Int?
         private var isUserScrollingThumbnails = false
@@ -218,11 +246,11 @@ extension NCMediaViewerThumbnail {
             selectedIndex: Int,
             numberOfPages: Int,
             reloadRevision: Int,
-            metadataProvider: @escaping (_ index: Int) -> tableMetadata?,
-            metadataResolver: @escaping (_ index: Int) async -> tableMetadata?,
-            previewURLProvider: @escaping (_ metadata: tableMetadata) async -> URL?,
-            audioLoadProvider: @escaping (_ index: Int) async -> Void,
+            metadataProvider: @escaping (_ index: Int) -> NCMediaViewerItem?,
+            metadataResolver: @escaping (_ index: Int) async -> NCMediaViewerItem?,
+            previewURLProvider: @escaping (_ metadata: NCMediaViewerItem) async -> URL?,
             isDeletedProvider: @escaping (_ index: Int) -> Bool,
+            onScrollStateChanged: @escaping (_ isScrolling: Bool, _ index: Int) -> Void = { _, _ in },
             onSelect: @escaping (_ index: Int) -> Void
         ) {
             self.selectedIndex = selectedIndex
@@ -232,8 +260,8 @@ extension NCMediaViewerThumbnail {
             self.metadataProvider = metadataProvider
             self.metadataResolver = metadataResolver
             self.previewURLProvider = previewURLProvider
-            self.audioLoadProvider = audioLoadProvider
             self.isDeletedProvider = isDeletedProvider
+            self.onScrollStateChanged = onScrollStateChanged
             self.onSelect = onSelect
             self.displayedSelectedIndex = selectedIndex
             self.lastSentSelectedIndex = selectedIndex
@@ -281,6 +309,7 @@ extension NCMediaViewerThumbnail {
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             isUserScrollingThumbnails = true
+            onScrollStateChanged(true, displayedSelectedIndex ?? selectedIndex)
             shouldEmphasizeSelectedThumbnail = false
             selectionFeedbackGenerator.prepare()
 
@@ -311,12 +340,12 @@ extension NCMediaViewerThumbnail {
         // MARK: - UICollectionViewDelegateFlowLayout
 
         func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
-            let baseWidth = NCMediaViewerThumbnailLayout.thumbnailSize
+            let baseWidth = NCMediaViewerThumbnailLayout.thumbnailSize(isRegularWidth: isRegularWidth)
             let extraWidth = shouldEmphasizeSelectedThumbnail && isDisplayedCurrentThumbnail(at: indexPath.item)
                 ? NCMediaViewerThumbnailLayout.selectedExtraWidth
                 : 0
 
-            return CGSize(width: baseWidth + extraWidth, height: NCMediaViewerThumbnailLayout.itemContainerHeight)
+            return CGSize(width: baseWidth + extraWidth, height: NCMediaViewerThumbnailLayout.itemContainerHeight(isRegularWidth: isRegularWidth))
         }
 
         // MARK: - UICollectionViewDataSourcePrefetching
@@ -343,6 +372,29 @@ extension NCMediaViewerThumbnail {
             lastSentSelectedIndex = selectedIndex
         }
 
+        /// Applies new thumbnail sizes after the scene moves between compact and regular width.
+        func updateSizeClassIfNeeded(isRegularWidth: Bool) {
+            guard self.isRegularWidth != isRegularWidth else {
+                return
+            }
+
+            self.isRegularWidth = isRegularWidth
+
+            guard let collectionView else {
+                return
+            }
+
+            if let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout {
+                let itemSpacing = NCMediaViewerThumbnailLayout.itemSpacing(isRegularWidth: isRegularWidth)
+                layout.minimumLineSpacing = itemSpacing
+                layout.minimumInteritemSpacing = itemSpacing
+            }
+
+            // Reloading reconfigures visible cells with the new sizes.
+            collectionView.reloadData()
+            updateContentInsetsIfNeeded()
+        }
+
         func reloadCollectionViewIfNeeded() {
             guard let collectionView else {
                 return
@@ -353,7 +405,6 @@ extension NCMediaViewerThumbnail {
             if didChangeReloadRevision {
                 lastReloadRevision = reloadRevision
                 pendingPrefetchIndexes.removeAll()
-                loadedAudioIndexes.removeAll()
                 indexesWithoutPreview.removeAll()
                 imageCache.removeAllObjects()
                 refreshVisibleCells()
@@ -369,7 +420,6 @@ extension NCMediaViewerThumbnail {
             lastCenteredBoundsSize = .zero
             didPerformInitialDeferredCentering = false
             pendingPrefetchIndexes.removeAll()
-            loadedAudioIndexes.removeAll()
             indexesWithoutPreview.removeAll()
             imageCache.removeAllObjects()
             collectionView.reloadData()
@@ -513,12 +563,13 @@ extension NCMediaViewerThumbnail {
             onSelect(centeredIndex)
         }
 
-        private func finishUserThumbnailScroll() {
+        func finishUserThumbnailScroll() {
             guard isUserScrollingThumbnails else {
                 return
             }
 
             isUserScrollingThumbnails = false
+            onScrollStateChanged(false, displayedSelectedIndex ?? selectedIndex)
             shouldEmphasizeSelectedThumbnail = true
             lastCenteredIndex = nil
 
@@ -567,7 +618,7 @@ extension NCMediaViewerThumbnail {
                 return
             }
 
-            let selectedItemWidth = NCMediaViewerThumbnailLayout.thumbnailSize + NCMediaViewerThumbnailLayout.selectedExtraWidth
+            let selectedItemWidth = NCMediaViewerThumbnailLayout.thumbnailSize(isRegularWidth: isRegularWidth) + NCMediaViewerThumbnailLayout.selectedExtraWidth
 
             let horizontalInset = max(0, (collectionView.bounds.width - selectedItemWidth) / 2)
 
@@ -628,78 +679,22 @@ extension NCMediaViewerThumbnail {
                 indexesWithoutPreview.contains(index)
             )
 
-            if !isDeleted, isAudio {
-                loadAudioIfNeeded(at: index)
-            } else if !isDeleted, image == nil {
+            // Audio uses the server preview (embedded cover art) like images and videos,
+            // so a thumbnail never downloads the audio file.
+            if !isDeleted, image == nil {
                 loadThumbnailIfNeeded(index: index, metadata: metadata)
             }
 
             cell.configure(
                 image: image,
                 isCurrent: isCurrent,
+                isRegularWidth: isRegularWidth,
                 isVideo: isVideo,
                 isAudio: isAudio,
                 isMetadataResolved: isMetadataResolved,
                 shouldShowPlaceholder: shouldShowPlaceholder,
                 isDeleted: isDeleted
             )
-        }
-
-        private func loadAudioIfNeeded(at index: Int) {
-            guard index >= 0,
-                  index < numberOfPages,
-                  !isDeletedProvider(index),
-                  !loadedAudioIndexes.contains(index),
-                  !pendingPrefetchIndexes.contains(index) else {
-                return
-            }
-
-            pendingPrefetchIndexes.insert(index)
-
-            Task { [weak self] in
-                guard let self else {
-                    return
-                }
-
-                let metadata: tableMetadata?
-
-                if let cachedMetadata = self.metadataProvider(index) {
-                    metadata = cachedMetadata
-                } else {
-                    metadata = await self.metadataResolver(index)
-                }
-
-                // Let the normal viewer pipeline resolve/download the audio first.
-                // It can trigger a SwiftUI update that clears this thumbnail cache.
-                await self.audioLoadProvider(index)
-
-                guard let metadata,
-                      !metadata.ocId.isEmpty,
-                      !self.isDeletedProvider(index) else {
-                    _ = self.pendingPrefetchIndexes.remove(index)
-                    return
-                }
-
-                guard let previewURL = await self.previewURLProvider(metadata),
-                      let image = await Self.makeImage(from: previewURL) else {
-                    _ = self.pendingPrefetchIndexes.remove(index)
-                    self.loadedAudioIndexes.insert(index)
-                    self.indexesWithoutPreview.insert(index)
-                    self.refreshThumbnailIfVisible(at: index)
-                    return
-                }
-
-                _ = self.pendingPrefetchIndexes.remove(index)
-                self.loadedAudioIndexes.insert(index)
-                self.indexesWithoutPreview.remove(index)
-
-                guard !self.isDeletedProvider(index) else {
-                    return
-                }
-
-                self.imageCache.setObject(image, forKey: metadata.ocId as NSString)
-                self.refreshThumbnailIfVisible(at: index)
-            }
         }
 
         private func isDisplayedCurrentThumbnail(at index: Int) -> Bool {
@@ -726,7 +721,7 @@ extension NCMediaViewerThumbnail {
                 return
             }
 
-            let radius = NCMediaViewerThumbnailLayout.prefetchRadius
+            let radius = NCMediaViewerThumbnailLayout.prefetchRadius(isRegularWidth: isRegularWidth)
             let lowerBound = max(0, index - radius)
             let upperBound = min(numberOfPages - 1, index + radius)
 
@@ -749,16 +744,10 @@ extension NCMediaViewerThumbnail {
                 return
             }
 
-            let metadata = metadataProvider(index)
-
-            if metadata?.classFile == NKTypeClassFile.audio.rawValue {
-                loadAudioIfNeeded(at: index)
-            } else {
-                loadThumbnailIfNeeded(index: index, metadata: metadata)
-            }
+            loadThumbnailIfNeeded(index: index, metadata: metadataProvider(index))
         }
 
-        private func loadThumbnailIfNeeded(index: Int, metadata initialMetadata: tableMetadata?) {
+        private func loadThumbnailIfNeeded(index: Int, metadata initialMetadata: NCMediaViewerItem?) {
             guard index >= 0,
                   index < numberOfPages,
                   !isDeletedProvider(index),
@@ -781,11 +770,7 @@ extension NCMediaViewerThumbnail {
                     return
                 }
 
-                let metadata = if let initialMetadata {
-                    initialMetadata
-                } else {
-                    await self.metadataResolver(index)
-                }
+                let metadata = await self.thumbnailMetadata(at: index, cached: initialMetadata)
 
                 guard let metadata,
                       !metadata.ocId.isEmpty else {
@@ -798,31 +783,28 @@ extension NCMediaViewerThumbnail {
                     return
                 }
 
-                guard metadata.classFile != NKTypeClassFile.audio.rawValue else {
-                    self.pendingPrefetchIndexes.remove(index)
-                    self.loadAudioIfNeeded(at: index)
-                    self.refreshThumbnailIfVisible(at: index)
-                    return
-                }
-
-                guard let previewURL = await self.previewURLProvider(metadata),
-                      let image = await Self.makeImage(from: previewURL) else {
-                    self.indexesWithoutPreview.insert(index)
-                    self.pendingPrefetchIndexes.remove(index)
-                    self.refreshThumbnailIfVisible(at: index)
-                    return
-                }
-
-                self.indexesWithoutPreview.remove(index)
-                self.pendingPrefetchIndexes.remove(index)
-
-                guard !self.isDeletedProvider(index) else {
-                    return
-                }
-
-                self.imageCache.setObject(image, forKey: metadata.ocId as NSString)
-                self.refreshThumbnailIfVisible(at: index)
+                await self.loadThumbnailImage(at: index, metadata: metadata)
             }
+        }
+
+        private func thumbnailMetadata(at index: Int, cached: NCMediaViewerItem?) async -> NCMediaViewerItem? {
+            if let cached { return cached }
+            return await metadataResolver(index)
+        }
+
+        private func loadThumbnailImage(at index: Int, metadata: NCMediaViewerItem) async {
+            let previewURL = await previewURLProvider(metadata)
+            let image = await Self.makeImage(from: previewURL)
+            pendingPrefetchIndexes.remove(index)
+
+            if let image {
+                indexesWithoutPreview.remove(index)
+                guard !isDeletedProvider(index) else { return }
+                imageCache.setObject(image, forKey: metadata.ocId as NSString)
+            } else {
+                indexesWithoutPreview.insert(index)
+            }
+            refreshThumbnailIfVisible(at: index)
         }
 
         private static func makeImage(from previewURL: URL?) async -> UIImage? {
@@ -867,6 +849,7 @@ private final class NCMediaViewerThumbnailUICollectionCell: UICollectionViewCell
     private let playIconView = UIImageView(image: UIImage(systemName: "play.fill"))
 
     private var isCurrentThumbnail = false
+    private var isRegularWidth = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -907,8 +890,8 @@ private final class NCMediaViewerThumbnailUICollectionCell: UICollectionViewCell
         super.layoutSubviews()
 
         let thumbnailSize = isCurrentThumbnail
-            ? NCMediaViewerThumbnailLayout.selectedThumbnailSize
-            : NCMediaViewerThumbnailLayout.thumbnailSize
+            ? NCMediaViewerThumbnailLayout.selectedThumbnailSize(isRegularWidth: isRegularWidth)
+            : NCMediaViewerThumbnailLayout.thumbnailSize(isRegularWidth: isRegularWidth)
 
         let thumbnailFrame = CGRect(
             x: (contentView.bounds.width - thumbnailSize) / 2,
@@ -925,8 +908,9 @@ private final class NCMediaViewerThumbnailUICollectionCell: UICollectionViewCell
         playIconView.center = CGPoint(x: thumbnailFrame.midX, y: thumbnailFrame.midY)
     }
 
-    func configure(image: UIImage?, isCurrent: Bool, isVideo: Bool, isAudio: Bool, isMetadataResolved: Bool, shouldShowPlaceholder: Bool, isDeleted: Bool) {
+    func configure(image: UIImage?, isCurrent: Bool, isRegularWidth: Bool, isVideo: Bool, isAudio: Bool, isMetadataResolved: Bool, shouldShowPlaceholder: Bool, isDeleted: Bool) {
         isCurrentThumbnail = isCurrent
+        self.isRegularWidth = isRegularWidth
         imageView.image = isDeleted ? nil : image
         placeholderView.isHidden = !shouldShowPlaceholder
 
@@ -944,8 +928,8 @@ private final class NCMediaViewerThumbnailUICollectionCell: UICollectionViewCell
             placeholderSymbol = "photo"
         }
         let placeholderPointSize = isCurrent
-            ? NCMediaViewerThumbnailLayout.selectedThumbnailSize * 0.32
-            : NCMediaViewerThumbnailLayout.thumbnailSize * 0.38
+            ? NCMediaViewerThumbnailLayout.selectedThumbnailSize(isRegularWidth: isRegularWidth) * 0.32
+            : NCMediaViewerThumbnailLayout.thumbnailSize(isRegularWidth: isRegularWidth) * 0.38
 
         placeholderView.backgroundColor = UIColor.secondarySystemFill
         placeholderIconView.tintColor = .label
