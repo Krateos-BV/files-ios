@@ -10,5 +10,13 @@
     "shipped_dirs": ["iOSClient", "Brand", "Share", "Widget", "WidgetDashboardIntentHandler",
                      "File Provider Extension", "File Provider Extension UI", "Notification Service Extension",
                      "Action Assistant", "BackgroundUploadExtension"]
-  }
+  },
+  "required_text": [
+    {"file": "Brand/NCBrand.swift", "contains": "var use_restricted_login_web_view: Bool = true",
+     "why": "sign-in lock is on (XEN-382, App Review 3.1.1)"},
+    {"file": "iOSClient/Settings/Helpers/XeniaRestrictedLoginModel.swift", "contains": "policy: NCWebNavigationPolicy = .login",
+     "why": "Xenia sign-in keeps the login web view on the sign-in hosts (XEN-526)"},
+    {"file": "iOSClient/Settings/Helpers/XeniaRestrictedLoginView.swift", "contains": "XeniaRestrictedLoginModel.decision(for:",
+     "why": "the login web view routes every navigation through the policy (XEN-526)"}
+  ]
 }

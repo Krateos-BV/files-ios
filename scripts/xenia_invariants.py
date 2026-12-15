@@ -188,6 +188,16 @@ def check_login(root, files, cfg, report):
         report.error("login", f"locked login no longer present: expected the text {needle!r}", path)
 
 
+def check_required_text(root, files, cfg, report):
+    """Xenia patches that must survive upstream syncs, each as a file that must contain a text (XEN-526)."""
+    for entry in cfg.get("required_text") or []:
+        path, needle, why = entry["file"], entry["contains"], entry.get("why", "Xenia patch")
+        if path not in files:
+            report.error("required-text", f"{path} is missing ({why})")
+        elif needle not in read_text(root, path):
+            report.error("required-text", f"expected the text {needle!r} ({why})", path)
+
+
 def check_brand_colours(root, files, cfg, report):
     brand = cfg.get("brand_colours")
     if not brand:
@@ -212,6 +222,7 @@ CHECKS = [
     ("entitlements", check_entitlements),
     ("background", check_background_modes),
     ("login", check_login),
+    ("required-text", check_required_text),
     ("brand-colours", check_brand_colours),
 ]
 
@@ -235,6 +246,7 @@ def self_test():
         "allowed_app_groups": ["group.eu.xeniacloud.test"],
         "login": {"file": "Brand/Brand.swift", "contains": 'loginBaseUrl = "https://portal.xeniacloud.eu"'},
         "brand_colours": {"mode": "fail", "shipped_dirs": ["App"]},
+        "required_text": [{"file": "App/Login.swift", "contains": "policy = .login", "why": "test"}],
     }
     ent_ok = plistlib.dumps({"com.apple.security.application-groups": ["group.eu.xeniacloud.test"],
                              "keychain-access-groups": ["$(AppIdentifierPrefix)eu.xeniacloud.test"]})
@@ -245,6 +257,7 @@ def self_test():
         "App/Info.plist": info_ok,
         "App/View.swift": "import UIKit\nlet c = \"#123456\"\n",
         "Brand/Brand.swift": 'let loginBaseUrl = "https://portal.xeniacloud.eu"\n',
+        "App/Login.swift": "let policy = .login\n",
     }
     violations = {
         "sdks": {"App.xcodeproj/project.pbxproj":
@@ -256,6 +269,7 @@ def self_test():
         "background": {"App/Info.plist": plistlib.dumps({"UIBackgroundModes": ["fetch", "location"]})},
         "login": {"Brand/Brand.swift": 'let loginBaseUrl = "https://cloud.nextcloud.com"\n'},
         "brand-colours": {"App/View.swift": "let c = \"#0082C9\"\n"},
+        "required-text": {"App/Login.swift": "let policy = .unrestricted\n"},
     }
 
     def build(tree):
