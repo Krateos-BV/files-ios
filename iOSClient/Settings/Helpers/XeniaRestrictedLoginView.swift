@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Krateos B.V.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import NextcloudKit
 import SwiftUI
 @preconcurrency import WebKit
 
