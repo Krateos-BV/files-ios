@@ -124,7 +124,7 @@ final class XeniaRestrictedLoginModel {
             guard flow.error == .success,
                   let token = flow.token,
                   let endpoint = flow.endpoint,
-                  let login = flow.login.flatMap { URL(string: $0) } else {
+                  let login = flow.login.flatMap({ URL(string: $0) }) else {
                 endLogin(flow.error == .success ? NKError.invalidData : flow.error)
                 return
             }
@@ -177,7 +177,7 @@ final class XeniaRestrictedLoginModel {
             guard !Task.isCancelled else { return }
 
             if result.error == .success,
-               let server = result.server.flatMap { URL(string: $0) },
+               let server = result.server.flatMap({ URL(string: $0) }),
                let user = result.loginName,
                let password = result.appPassword {
                 complete(Credentials(host: server, user: user, password: password))
