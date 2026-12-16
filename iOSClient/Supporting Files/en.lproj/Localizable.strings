@@ -876,3 +876,7 @@
 "_error_password_incorrect_" = "The password is incorrect.";
 "_error_file_busy_" = "The file is still being transferred. Try again later.";
 "_error_login_server_not_found_" = "No server was found at this address.";
+
+// Xenia sign-in (XEN-525): upstream 35.3.1 dropped these with its old login; XeniaRestrictedLoginView still uses them.
+"_log_in_"                          = "Log in";
+"_login_url_error_"             = "URL error, please verify your server URL";

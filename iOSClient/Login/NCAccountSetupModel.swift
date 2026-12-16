@@ -235,6 +235,18 @@ final class NCAccountSetupModel {
         }
     }
 
+    /// The same recovery for the Xenia sign-in (XEN-526), which has its own result type.
+    func xeniaRecover(from error: NKError, serverURL: URL) async -> XeniaRestrictedLoginModel.Recovery {
+        switch await recover(from: error, serverURL: serverURL) {
+        case .retry(let url):
+            return .retry(url)
+        case .cancel:
+            return .cancel
+        case .presentError:
+            return .presentError
+        }
+    }
+
     /// Shows the prompt once nothing else is closing, and waits for its answer.
     private func ask(_ prompt: ReferenceWritableKeyPath<NCAccountSetupModel, Bool>) async -> Bool {
         await waitForTransitions()

@@ -21,6 +21,24 @@ struct NCAccountSetupView: View {
                     }
                 }
                 .transition(.opacity)
+            } else if NCBrandOptions.shared.use_restricted_login_web_view {
+                // Xenia (XEN-382, XEN-526): ServerAddressView signs in through ASWebAuthenticationSession, which
+                // cannot keep App Review away from plans and pricing (Guideline 3.1.1). The Xenia sign-in keeps the
+                // fixed server and shows the login page in a web view restricted by NCWebNavigationPolicy.login.
+                XeniaRestrictedLoginView(backgroundColor: Color(uiColor: NCBrandColor.shared.customer),
+                                         brandImage: Image("logo"),
+                                         userAgent: userAgent,
+                                         onCancel: model.configuration.onCancel,
+                                         onServerError: { error, serverURL in
+                                             await model.xeniaRecover(from: error, serverURL: serverURL)
+                                         },
+                                         addAccount: { host, name, password in
+                                             try await model.addAccount(host: host, user: name, password: password)
+                                         })
+                .onAppear {
+                    model.loginDidAppear()
+                }
+                .transition(.opacity)
             } else {
                 ServerAddressView(backgroundColor: .constant(Color(uiColor: NCBrandColor.shared.customer)),
                                   brandImage: Image("logo"),

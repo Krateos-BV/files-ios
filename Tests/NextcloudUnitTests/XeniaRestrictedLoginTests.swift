@@ -94,6 +94,32 @@ struct XeniaRestrictedLoginTests {
         #expect(XeniaRestrictedLoginModel.credentials(fromCallback: try url(string), scheme: scheme) == nil)
     }
 
+    // MARK: - Account host (XEN-525)
+
+    @Test(arguments: [
+        "https://portal.xeniacloud.eu",
+        "https://portal.xeniacloud.eu/",
+        "https://PORTAL.xeniacloud.eu/nextcloud",
+        "https://auth.xeniacloud.eu"
+    ])
+    func acceptsAccountsOnTheSignInServer(_ string: String) throws {
+        let serverURL = try url("https://portal.xeniacloud.eu")
+        #expect(XeniaRestrictedLoginModel.isAcceptedAccountHost(try url(string), serverURL: serverURL, policy: .login))
+    }
+
+    @Test(arguments: [
+        "http://portal.xeniacloud.eu",
+        "https://portal.xeniacloud.eu.attacker.example",
+        "https://attacker.example",
+        "https://xeniacloud.eu",
+        "nc://portal.xeniacloud.eu",
+        "https:///nohost"
+    ])
+    func refusesAccountsOnOtherHosts(_ string: String) throws {
+        let serverURL = try url("https://portal.xeniacloud.eu")
+        #expect(!XeniaRestrictedLoginModel.isAcceptedAccountHost(try url(string), serverURL: serverURL, policy: .login))
+    }
+
     // MARK: - Brand
 
     @MainActor
