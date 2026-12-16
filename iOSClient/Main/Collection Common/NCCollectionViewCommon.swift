@@ -41,7 +41,14 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
     // whether the displayed folder is E2EE; refreshed on each collection view data-source pass
     internal var isCurrentDirectoryE2EE = false
     // whether the displayed E2EE folder was decoded with active or archived keys
-    internal var endToEndKeySetAccess: NCEndToEndKeySetAccess = .unavailable
+    internal var endToEndKeySetAccess: NCEndToEndKeySetAccess = .unavailable {
+        didSet {
+            guard endToEndKeySetAccess != oldValue else {
+                return
+            }
+            updateReadOnlyIndicator(announce: !oldValue.isReadOnly)
+        }
+    }
     internal var fileSelect: [String] = []
     internal var metadataFolder: tableMetadata?
     internal var richWorkspaceText: String?
@@ -76,7 +83,8 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
     // Search
     //
     internal var isSearchingMode: Bool = false
-    internal var networkSearchInProgress: Bool = false
+    internal var activeSearchID: UUID?
+    internal var completedSearchText: String?
     internal var searchOperationHandle = NKOperationHandle()
     internal var searchTask: URLSessionTask?
     internal var searchResultText: String?
@@ -198,7 +206,6 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
         self.navigationController?.presentationController?.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.accessibilityIdentifier = "NCCollectionViewCommon"
-        collectionView.hideTopScrollEdgeEffect()
 
         view.backgroundColor = .systemBackground
         collectionView.backgroundColor = .systemBackground
@@ -289,9 +296,13 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
             }
         }
 
-        NotificationCenter.default.addObserver(forName: NSNotification.Name(rawValue: self.global.notificationCenterUserInteractionMonitor), object: nil, queue: .main) { _ in
-            Task {
-                await self.debouncerReloadData.resume()
+        // A reload recreates the cells and would close a menu the user has open:
+        // hold reloads back while any menu is open.
+        for name in [NCMenuPresentationMonitor.menuWillShowNotification, NCMenuPresentationMonitor.menuDidHideNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    await self?.syncReloadDataWithOpenMenus()
+                }
             }
         }
 
@@ -325,6 +336,7 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
             navigationController?.navigationBar.topItem?.title = titlePreviusFolder
         }
         navigationItem.title = titleCurrentFolder
+        updateReadOnlyIndicator(announce: false)
 
         if tabBarSelect == nil {
             tabBarSelect = NCCollectionViewCommonSelectTabBar(controller: self.controller, viewController: self, delegate: self)
@@ -530,6 +542,22 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
         self.navigationItem.title = self.titleCurrentFolder
     }
 
+    // MARK: - READ-ONLY
+
+    /// Tells the user that the folder is read-only without touching the cells:
+    /// a navigation bar subtitle on iOS 26 and later, a one-time banner on earlier versions.
+    func updateReadOnlyIndicator(announce: Bool) {
+        if #available(iOS 26.0, *) {
+            navigationItem.subtitle = endToEndKeySetAccess.navigationSubtitle
+        } else if announce,
+                  endToEndKeySetAccess.isReadOnly,
+                  viewIfLoaded?.window != nil {
+            Task {
+                await showInfoBanner(windowScene: windowScene, text: "_e2ee_read_only_")
+            }
+        }
+    }
+
     // MARK: - SEARCH
 
     func searchController(enabled: Bool) {
@@ -546,7 +574,13 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
     }
 
     func updateSearchResults(for searchController: UISearchController) {
-        searchResultText = searchController.searchBar.text
+        let text = searchController.searchBar.text
+        guard searchResultText != text else { return }
+
+        searchResultText = text
+        if isSearchingMode, completedSearchText != nil, dataSource.isEmpty() {
+            collectionView.reloadData()
+        }
     }
 
     func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
@@ -555,12 +589,15 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
 
         if !isSearchingMode {
             self.isSearchingMode = true
+            self.activeSearchID = nil
+            self.completedSearchText = nil
+            setSearchBarLoading(false)
             self.dataSource.removeAll()
             self.collectionView.reloadData()
         }
 
         // (+)
-        self.mainNavigationController?.menuPlus?.hiddenPlusButton(isEditMode: self.isEditMode, isSearchingMode: self.isSearchingMode)
+        self.mainNavigationController?.menuPlus?.updatePlusButtonVisibility()
     }
 
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
@@ -609,12 +646,14 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
 
     func willDismissSearchController(_ searchController: UISearchController) {
         self.isSearchingMode = false
-        self.networkSearchInProgress = false
+        self.activeSearchID = nil
+        self.completedSearchText = nil
         self.searchResultText = nil
         self.searchResultStore = nil
+        setSearchBarLoading(false)
 
         // (+)
-        self.mainNavigationController?.menuPlus?.hiddenPlusButton(isEditMode: self.isEditMode, isSearchingMode: self.isSearchingMode)
+        self.mainNavigationController?.menuPlus?.updatePlusButtonVisibility()
 
         Task {
             await searchOperationHandle.cancel()
@@ -668,6 +707,27 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
 
     func getServerData(forced: Bool = false) async { }
 
+    /// Pauses `debouncerReloadData` while a menu is open and resumes it when all menus are closed.
+    ///
+    /// Pausing and resuming hop to the debouncer actor, so a menu can open or close
+    /// in between. The loop checks the state again afterwards until both agree.
+    @MainActor
+    func syncReloadDataWithOpenMenus() async {
+        while true {
+            let isMenuVisible = NCMenuPresentationMonitor.shared.isMenuVisible
+
+            if isMenuVisible {
+                await debouncerReloadData.pause()
+            } else {
+                await debouncerReloadData.resume()
+            }
+
+            if NCMenuPresentationMonitor.shared.isMenuVisible == isMenuVisible {
+                return
+            }
+        }
+    }
+
     // MARK: - Push metadata
 
     /// Pushes or reuses the folder view controller associated with the provided metadata.
@@ -710,6 +770,7 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
                 return
             }
 
+            viewController.metadataFolder = metadata.detachedCopy()
             if navigationController.viewControllers.contains(where: { $0 === viewController }) {
                 navigationController.popToViewController(viewController, animated: true)
                 return
@@ -724,6 +785,7 @@ class NCCollectionViewCommon: UIViewController, NCAccountSettingsModelDelegate, 
         }
 
         viewController.serverUrl = serverUrlPush
+        viewController.metadataFolder = metadata.detachedCopy()
         viewController.titlePreviusFolder = navigationItem.title
         viewController.titleCurrentFolder = metadata.fileNameView
         viewController.endToEndKeySetAccess = endToEndKeySetAccess
@@ -872,7 +934,7 @@ extension NCCollectionViewCommon: NCTransferDelegate {
         Task {
             if error != .success,
                error.errorCode != global.errorResourceNotFound {
-                await showErrorBanner(windowScene: windowScene, text: error.errorDescription, errorCode: error.errorCode)
+                await showErrorBanner(windowScene: windowScene, error: error, context: NCErrorContext(networkingStatus: networkingStatus, fileName: fileName))
             }
 
             guard session.account == account else {

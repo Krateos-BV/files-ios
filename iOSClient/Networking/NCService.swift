@@ -50,14 +50,6 @@ class NCService: NSObject {
         let serverUrl = NCSession.shared.getSession(account: account).urlBase
         let userId = NCSession.shared.getSession(account: account).userId
 
-        if serverUrl.isInsecureHTTPURL {
-            let windowScene = await SceneManager.shared.getWindowScene(controller: controller)
-            await showWarningBanner(windowScene: windowScene,
-                                    subtitle: "_http_account_insecure_",
-                                    systemImage: "lock.slash.fill",
-                                    imageAnimation: .none)
-        }
-
         let resultServerStatus = await NextcloudKit.shared.getServerStatusAsync(serverUrl: serverUrl)
 
         switch resultServerStatus.result {
@@ -81,12 +73,14 @@ class NCService: NSObject {
             return false
         }
 
-        let resultUserProfile = await NextcloudKit.shared.getUserMetadataAsync(account: account, userId: userId, options: NKRequestOptions(queue: NextcloudKit.shared.nkCommonInstance.backgroundQueue))
+        let resultUserProfile = await NextcloudKit.shared.getUserMetadataAsync(account: account, userId: userId)
 
         if resultUserProfile.error == .success,
            let userProfile = resultUserProfile.userProfile,
            userId == userProfile.userId {
             await self.database.setAccountUserProfileAsync(account: resultUserProfile.account, userProfile: userProfile)
+            // Keep the name shown in the Files app in step with the profile (display name, e-mail)
+            try? await FileProviderDomain().ensureDomainRegistered(account: resultUserProfile.account)
             return true
         } else {
             return false
@@ -116,30 +110,31 @@ class NCService: NSObject {
         let resultsDashboardWidget = await NextcloudKit.shared.getDashboardWidgetAsync(account: account)
         if resultsDashboardWidget.error == .success,
            let dashboardWidgets = resultsDashboardWidget.dashboardWidgets {
-            await NCManageDatabase.shared.addDashboardWidgetAsync(account: account, dashboardWidgets: dashboardWidgets)
+            let catalog = resultsDashboardWidget.responseData?.data.flatMap {
+                try? JSONDecoder().decode(DashboardCatalogResponse.self, from: $0)
+            }
+            await NCManageDatabase.shared.addDashboardWidgetAsync(account: account,
+                                                                dashboardWidgets: dashboardWidgets,
+                                                                preferredItemAPIVersions: catalog?.preferredItemAPIVersions ?? [:])
             for widget in dashboardWidgets {
-                if let url = URL(string: widget.iconUrl),
-                   let fileName = widget.iconClass {
-                    let resultsDownloadPreview = await NextcloudKit.shared.downloadPreviewAsync(url: url, account: account)
-                    if resultsDownloadPreview.error == .success,
-                       let data = resultsDownloadPreview.responseData?.data {
-                        var image: UIImage?
-                        let size = CGSize(width: 256, height: 256)
+                guard let url = URL(string: widget.iconUrl), let fileName = widget.iconClass else { continue }
+                let result = await NextcloudKit.shared.downloadPreviewAsync(url: url, account: account)
+                guard result.error == .success, let data = result.responseData?.data else { continue }
 
-                        if let uiImage = UIImage(data: data)?.resizeImage(size: size) {
-                            image = uiImage
-                        } else if let svgImage = try? await NCSVGRenderer().renderSVGToUIImage(svgData: data, size: size) {
-                            image = svgImage
-                        }
+                let size = CGSize(width: 256, height: 256)
+                let image: UIImage?
+                if let raster = UIImage(data: data)?.resizeImage(size: size) {
+                    image = raster
+                } else {
+                    image = try? await NCSVGRenderer().renderSVGToUIImage(svgData: data, size: size)
+                }
 
-                        if let image {
-                            let filePath = (self.utilityFileSystem.directoryUserData as NSString).appendingPathComponent(fileName + ".png")
-                            do {
-                                try image.pngData()?.write(to: URL(fileURLWithPath: filePath), options: .atomic)
-                            } catch {
-                                print("Failed to write image to disk: \(error.localizedDescription)")
-                            }
-                        }
+                if let image {
+                    let filePath = (utilityFileSystem.directoryUserData as NSString).appendingPathComponent(fileName + ".png")
+                    do {
+                        try image.pngData()?.write(to: URL(fileURLWithPath: filePath), options: .atomic)
+                    } catch {
+                        print("Failed to write image to disk: \(error.localizedDescription)")
                     }
                 }
             }
@@ -390,6 +385,39 @@ class NCService: NSObject {
                 }
             } catch {
                 print("Error: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
+private struct DashboardCatalogResponse: Decodable {
+    struct OCS: Decodable {
+        struct Module: Decodable {
+            let id: String?
+            let itemAPIVersions: [Int]?
+
+            private enum CodingKeys: String, CodingKey {
+                case id
+                case itemAPIVersions = "item_api_versions"
+            }
+
+            var preferredItemAPIVersion: DashboardItemAPIVersion? {
+                guard let itemAPIVersions else { return nil }
+                if itemAPIVersions.contains(DashboardItemAPIVersion.v2.rawValue) { return .v2 }
+                if itemAPIVersions.contains(DashboardItemAPIVersion.v1.rawValue) { return .v1 }
+                return .unsupported
+            }
+        }
+
+        let data: [String: Module]
+    }
+
+    let ocs: OCS
+
+    var preferredItemAPIVersions: [String: DashboardItemAPIVersion] {
+        ocs.data.values.reduce(into: [:]) { versions, module in
+            if let id = module.id {
+                versions[id] = module.preferredItemAPIVersion
             }
         }
     }

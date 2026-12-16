@@ -35,12 +35,21 @@ func showUploadBanner(windowScene: UIWindowScene?,
 
 #if !EXTENSION
     if allowMinimizeOnTap {
+        // Minimized pill: placed automatically away from the tab bar, the
+        // navigation bar and the + button. When no spot is free, it shrinks
+        // to the icon only (state.isCompact). LucidBanner follows these bars
+        // on its own while the pill is visible, so showing, hiding or
+        // minimizing the tab bar needs no extra call.
         bannerCoordinator.register(token: token) { _ in
             return .init(
+                placement: .automatic,
                 payloadUpdate: .init(
                     horizontalLayout: .centered(width: 100),
                     swipeToDismiss: false,
                     draggable: false
+                ),
+                compactPayloadUpdate: .init(
+                    horizontalLayout: .centered(width: 56)
                 )
             )
         }
@@ -83,7 +92,7 @@ struct UploadBannerView: View {
                         .font(.icon(26))
                         .foregroundStyle(state.payload.imageColor)
 
-                    if let p = state.payload.progress {
+                    if let p = state.payload.progress, !state.isCompact {
                         Text("\(Int(p * 100))%")
                             .cappedFont(.body, maxDynamicType: .accessibility2)
                             .monospacedDigit()
@@ -120,7 +129,7 @@ struct UploadBannerView: View {
                             .foregroundStyle(.white)
 
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("_error_")
+                            Text(state.payload.title ?? NSLocalizedString("_error_", comment: ""))
                                 .cappedFont(.subheadline, maxDynamicType: .accessibility1)
                                 .multilineTextAlignment(.leading)
                                 .truncationMode(.tail)

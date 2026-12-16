@@ -11,6 +11,23 @@ import NextcloudKit
 @Suite("Adaptive media layout")
 @MainActor
 struct NCMediaAdaptiveLayoutViewTests {
+    @Test("DUO dismissal excludes the information panel and fold, and resets when unfolded")
+    func dismissalStartsOnlyInFoldedMedia() {
+        let view = NCMediaAdaptiveLayoutView(
+            mediaView: UIView(), normalControlsView: UIView(), isLayoutEnabled: true,
+            adaptiveControlsView: { UIView() }
+        )
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        view.updateLayout(divisionFrames: [CGRect(x: 0, y: 280, width: 800, height: 40)])
+
+        #expect(view.allowsDismissGesture(at: CGPoint(x: 400, y: 140)))
+        #expect(!view.allowsDismissGesture(at: CGPoint(x: 400, y: 300)))
+        #expect(!view.allowsDismissGesture(at: CGPoint(x: 400, y: 450)))
+
+        view.updateLayout(divisionFrames: [])
+        #expect(view.allowsDismissGesture(at: CGPoint(x: 400, y: 450)))
+    }
+
     @Test("Adaptive navigation remains within the available middle area", arguments: [CGFloat(-1), 0, 20, 49, 100, 330, 500])
     func navigationFitsSmallAndLargeRegions(height: CGFloat) {
         let navigationHeight = NCMediaAdaptiveControlsLayout.navigationHeight(availableHeight: height)
@@ -60,7 +77,7 @@ struct NCMediaAdaptiveLayoutViewTests {
         metadata.classFile = NKTypeClassFile.video.rawValue
         let model = NCMediaViewerModel(
             currentMetadata: metadata, ocIds: [metadata.ocId],
-            session: NCSession().getSession(account: ""), loader: NCMediaViewerLoader()
+            account: "", loader: NCMediaViewerLoader()
         )
         let controls = NCVideoAdaptiveControlsView(state: NCVideoControlsState())
         // Give Auto Layout a fixed container; the hosted SwiftUI content must not size the test root.
@@ -79,12 +96,13 @@ struct NCMediaAdaptiveLayoutViewTests {
             container.setNeedsLayout()
             container.layoutIfNeeded()
             #expect(controls.bounds.size == CGSize(width: 430, height: height))
+            let thumbnailHeight = NCMediaViewerThumbnail.preferredHeight(isRegularWidth: controls.traitCollection.horizontalSizeClass == .regular)
             let middleHeight = max(
-                0, height - NCMediaAdaptiveActionsView.preferredHeight - NCMediaViewerThumbnail.preferredHeight - 20 - NCMediaAdaptiveControlsLayout.thumbnailBottomInset
+                0, height - NCMediaAdaptiveActionsView.preferredHeight - thumbnailHeight - 20 - NCMediaAdaptiveControlsLayout.thumbnailBottomInset
             )
             let navigationHeight = min(max(0, middleHeight - 5), NCMediaAdaptiveControlsLayout.actionsHeight)
             #expect(controls.pagingFooterView.frame.maxY == height)
-            #expect(controls.pagingFooterView.frame.height == navigationHeight + NCMediaViewerThumbnail.preferredHeight + 15 + NCMediaAdaptiveControlsLayout.thumbnailBottomInset)
+            #expect(controls.pagingFooterView.frame.height == navigationHeight + thumbnailHeight + 15 + NCMediaAdaptiveControlsLayout.thumbnailBottomInset)
             #expect(controls.pagingFooterView.subviews.first === host)
             #expect(controls.bottomControlsView.frame.maxY <= controls.pagingFooterView.frame.minY)
         }
@@ -147,7 +165,6 @@ struct NCMediaAdaptiveLayoutViewTests {
             isPlayEnabled: true,
             isLoading: false,
             isLaunchingPlayback: false,
-            statusMessage: nil,
             onCancel: nil,
             onPlay: { played.append("old") }
         )
@@ -155,7 +172,7 @@ struct NCMediaAdaptiveLayoutViewTests {
             isPlayEnabled: false,
             isLoading: true,
             isLaunchingPlayback: false,
-            statusMessage: "Downloading",
+            downloadProgress: 0.5,
             onCancel: { cancelled = true },
             onPlay: { played.append("current") }
         )
@@ -168,7 +185,7 @@ struct NCMediaAdaptiveLayoutViewTests {
         let controls = try #require(state.videoCoverControls(for: "selected"))
         #expect(controls.isLoading)
         #expect(!controls.isPlayEnabled)
-        #expect(controls.statusMessage == "Downloading")
+        #expect(controls.downloadProgress == 0.5)
         controls.onPlay()
         controls.onCancel?()
         #expect(played == ["current"])
@@ -187,7 +204,7 @@ struct NCMediaAdaptiveLayoutViewTests {
         let model = NCMediaViewerModel(
             currentMetadata: metadata,
             ocIds: [metadata.ocId],
-            session: NCSession().getSession(account: ""),
+            account: "",
             loader: NCMediaViewerLoader()
         )
         let state = NCMediaAdaptiveControlsState()
@@ -244,7 +261,7 @@ struct NCMediaAdaptiveLayoutViewTests {
     }
 
     @Test("A disabled container can be enabled and turned off again")
-    func experimentalLayoutRequiresEnabling() {
+    func disabledContainerCanBeToggled() {
         let videoView = UIView()
         let normalControlsView = UIView()
         let adaptiveControlsView = UIView()
@@ -361,7 +378,7 @@ struct NCMediaAdaptiveLayoutViewTests {
     }
 
     @Test("Folding and unfolding preserve the video surface and controls")
-    func foldingPreservesViews() {
+    func foldingPreservesViews() throws {
         let videoView = UIView()
         let controlsView = UIView()
         let adaptiveControlsView = UIView()
@@ -386,6 +403,11 @@ struct NCMediaAdaptiveLayoutViewTests {
         #expect(adaptiveControlsView.frame == CGRect(x: 0, y: 320, width: 800, height: 280))
         #expect(controlsView.isHidden)
         #expect(!adaptiveControlsView.isHidden)
+        let separator = try #require(view.subviews.last)
+        #expect(separator !== adaptiveControlsView)
+        #expect(separator.frame.midY == fold.midY)
+        #expect(!separator.isHidden)
+        #expect(!separator.isUserInteractionEnabled)
 
         view.updateLayout(divisionFrames: [fold])
         #expect(modes == [true])
@@ -397,7 +419,8 @@ struct NCMediaAdaptiveLayoutViewTests {
         #expect(modes == [true, false])
         #expect(!controlsView.isHidden)
         #expect(adaptiveControlsView.isHidden)
-        #expect(view.subviews.count == 3)
+        #expect(separator.isHidden)
+        #expect(view.subviews.count == 4)
         #expect(view.subviews[0] === videoView)
         #expect(view.subviews[1] === controlsView)
         #expect(view.subviews[2] === adaptiveControlsView)
