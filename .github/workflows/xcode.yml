@@ -130,15 +130,37 @@ jobs:
       with:
         xcode-version: ${{ env.XCODE_VERSION }}
 
+    - name: Put Homebrew on PATH
+      # The runner service's PATH may not include Homebrew, which the PHP setup needs.
+      run: |
+        [ -x /opt/homebrew/bin/brew ] || { echo "::error::Homebrew was not found on this runner; PHP setup needs it."; exit 1; }
+        echo /opt/homebrew/bin >> "$GITHUB_PATH"
+
     - name: Prepare PHP ${{ env.PHP_VERSION }}
-      uses: shivammathur/setup-php@v2
-      with:
-        php-version: ${{ env.PHP_VERSION }}
+      # Not shivammathur/setup-php: it hides Homebrew's output and kills brew after 180 s
+      # without output. The aspell bottle alone can take longer than that to download, so
+      # it failed with "Could not install PHP 8.3" (XEN-528). Install the same PHP builds
+      # (shivammathur tap) directly, as talk-ios does. Nothing is linked or configured
+      # globally: this PHP is only on this job's PATH, with a job-scoped ini directory.
+      timeout-minutes: 15
+      run: |
+        brew tap shivammathur/php
+        brew tap shivammathur/extensions
+        brew install --skip-link "shivammathur/php/php@$PHP_VERSION" "shivammathur/extensions/apcu@$PHP_VERSION"
+        PREFIX="$(brew --prefix "shivammathur/php/php@$PHP_VERSION")"
+        echo "$PREFIX/sbin" >> "$GITHUB_PATH"
+        echo "$PREFIX/bin" >> "$GITHUB_PATH"
+        mkdir -p "$RUNNER_TEMP/php-ini"
+        printf 'apc.enable_cli=1\ndisable_functions=\n' > "$RUNNER_TEMP/php-ini/xenia-ci.ini"
+        # The leading colon keeps PHP's default scan directory.
+        export PHP_INI_SCAN_DIR=":$RUNNER_TEMP/php-ini"
+        echo "PHP_INI_SCAN_DIR=$PHP_INI_SCAN_DIR" >> "$GITHUB_ENV"
+        "$PREFIX/bin/php" -v
         # https://docs.nextcloud.com/server/stable/admin_manual/installation/source_installation.html#prerequisites-for-manual-installation
-        extensions: apcu, bz2, ctype, curl, dom, fileinfo, gd, iconv, intl, json, libxml, mbstring, openssl, pcntl, posix, session, simplexml, xmlreader, xmlwriter, zip, zlib, pgsql, pdo_pgsql
-        coverage: none
-        ini-file: development
-        ini-values: apc.enable_cli=on, disable_functions=
+        MODULES="$("$PREFIX/bin/php" -m)"
+        for ext in apcu bz2 ctype curl dom fileinfo gd iconv intl json libxml mbstring openssl pcntl pdo_sqlite posix session simplexml sqlite3 xmlreader xmlwriter zip zlib; do
+          grep -qix "$ext" <<< "$MODULES" || { echo "::error::PHP extension $ext is missing"; exit 1; }
+        done
 
     - name: Checkout Nextcloud Server
       uses: actions/checkout@v7
