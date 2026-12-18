@@ -441,8 +441,8 @@ actor NCNetworkingProcess {
         var token: Int?
         defer {
             if let banner {
-                Task { @MainActor in
-                    banner.dismiss()
+                Task { @MainActor [token] in
+                    banner.dismiss(for: token)
                 }
             }
         }
@@ -498,9 +498,13 @@ actor NCNetworkingProcess {
             metadata.backgroundUploadJobIdentifier.isEmpty &&
             (metadata.sessionDate ?? .distantFuture) < Date().addingTimeInterval(-300) {
 
+            // A "Wi-Fi only" upload must keep waiting for Wi-Fi when it is retried.
+            let session = metadata.session == networking.sessionUploadBackgroundWWan
+                ? networking.sessionUploadBackgroundWWan
+                : networking.sessionUploadBackground
             await NCManageDatabase.shared.setMetadataSessionAsync(
                 ocId: metadata.ocId,
-                session: networking.sessionUploadBackground,
+                session: session,
                 sessionError: "",
                 status: global.metadataStatusWaitUpload
             )
@@ -686,7 +690,7 @@ actor NCNetworkingProcess {
             Task {
                 await self.cancelCurrentUpload()
                 if let banner {
-                    banner.dismiss()
+                    banner.dismiss(for: token)
                 }
             }
         })
@@ -751,7 +755,7 @@ actor NCNetworkingProcess {
         _ = await task.value
 
         if let banner {
-            banner.dismiss()
+            banner.dismiss(for: token)
         }
     }
 

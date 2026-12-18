@@ -30,7 +30,7 @@ SPDX-FileCopyrightText = "2016-2026 Nextcloud GmbH and Nextcloud contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
-path = ["iOSClient/Images.xcassets/**", "Widget/Assets.xcassets/**", "Action Assistant/Images.xcassets/**"]
+path = ["iOSClient/Images.xcassets/**", "Action Assistant/Images.xcassets/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2016-2026 Nextcloud GmbH and Nextcloud contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
@@ -56,7 +56,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # The Nextcloud name and logo are trademarks; see LICENSES/LicenseRef-NextcloudTrademarks.txt
 [[annotations]]
-path = ["Action Assistant/Images.xcassets/AppIcon.appiconset/**", "Widget/Assets.xcassets/AppIcon.imageset/**", "iOSClient/Images.xcassets/logo.imageset/**"]
+path = ["Action Assistant/Images.xcassets/AppIcon.appiconset/**", "iOSClient/Images.xcassets/logo.imageset/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Nextcloud GmbH"
 SPDX-License-Identifier = "LicenseRef-NextcloudTrademarks"
@@ -64,7 +64,7 @@ SPDX-License-Identifier = "LicenseRef-NextcloudTrademarks"
 # Redrawn from scratch for XNT-222: the Xenia Files cloud glyph, not the
 # Nextcloud trademark mark it replaced (AppIcon, launch screen and login logo).
 [[annotations]]
-path = ["AppIcon.icon/**", "Brand/Custom.xcassets/AppIcon.appiconset/**", "Brand/Custom.xcassets/logo.imageset/**", "Brand/Custom.xcassets/intro1.imageset/**"]
+path = ["AppIcon.icon/**", "Brand/Custom.xcassets/AppIcon.appiconset/**", "Brand/Custom.xcassets/logo.imageset/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 XeniaCloud"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
@@ -74,3 +74,9 @@ path = ["iOSClient/Utility/NYMnemonic/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2014 Nybex, Inc. <https://nybex.com>"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [".github/workflows/*.lock.yml", ".github/aw/actions-lock.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Nextcloud GmbH and Nextcloud contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

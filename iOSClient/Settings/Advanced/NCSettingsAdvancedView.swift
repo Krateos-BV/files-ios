@@ -55,14 +55,14 @@ struct NCSettingsAdvancedView: View {
 
             // Remove from Camera Roll
             Section(content: {
-                Toggle(NSLocalizedString("_remove_photo_CameraRoll_", comment: ""), isOn: $model.removeFromCameraRoll)
+                Toggle(NSLocalizedString("_remove_photo_camera_roll_", comment: ""), isOn: $model.removeFromCameraRoll)
                     .font(.body)
                     .tint(Color(NCBrandColor.shared.getElement(account: model.session.account)))
                     .onChange(of: model.removeFromCameraRoll) {
                         model.updateRemoveFromCameraRoll()
                 }
             }, footer: {
-                Text(NSLocalizedString("_remove_photo_CameraRoll_desc_", comment: ""))
+                Text(NSLocalizedString("_remove_photo_camera_roll_desc_", comment: ""))
                     .font(.footnote)
             })
 
