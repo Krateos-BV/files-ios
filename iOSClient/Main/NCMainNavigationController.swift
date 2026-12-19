@@ -5,6 +5,7 @@
 import UIKit
 import SwiftUI
 import NextcloudKit
+import LucidBanner
 
 class NCMainNavigationController: UINavigationController, UINavigationControllerDelegate {
     let database = NCManageDatabase.shared
@@ -37,6 +38,9 @@ class NCMainNavigationController: UINavigationController, UINavigationController
 
     let menuNavigation = NCContextMenuNavigation()
     var menuPlus: NCContextMenuPlus?
+
+    /// Latest option menu of each navigation item, read when its overflow menu opens. See `setOptionMenu(_:for:)`.
+    private let optionMenus = NSMapTable<UINavigationItem, UIMenu>.weakToStrongObjects()
 
     lazy var sidebarButtonItem: UIBarButtonItem = {
         let action = UIAction(title: NSLocalizedString("_sidebar_navigation_", comment: ""), image: UIImage(systemName: "sidebar.left")) { [weak self] _ in
@@ -103,8 +107,12 @@ class NCMainNavigationController: UINavigationController, UINavigationController
 
         menuPlusButton.setPlusButtonColor(NCBrandColor.shared.getElement(account: session.account))
         menuPlusButton.showsMenuAsPrimaryAction = true
+        menuPlusButton.alpha = 0
+        menuPlusButton.isEnabled = false
         menuPlusButton.translatesAutoresizingMaskIntoConstraints = false
         menuPlusButton.accessibilityLabel = NSLocalizedString("_add_", comment: "")
+        // The minimized upload banner keeps away from the + button.
+        menuPlusButton.lucidBannerAvoids = true
 
         view.addSubview(menuPlusButton)
 
@@ -115,7 +123,7 @@ class NCMainNavigationController: UINavigationController, UINavigationController
             menuPlusButton.heightAnchor.constraint(equalToConstant: buttonSize)
         ])
 
-        menuPlus = NCContextMenuPlus(menuPlusButton: menuPlusButton, controller: controller)
+        menuPlus = NCContextMenuPlus(menuPlusButton: menuPlusButton, navigationController: self)
     }
 
     // MARK: - Notifications
@@ -173,12 +181,8 @@ class NCMainNavigationController: UINavigationController, UINavigationController
             viewController.navigationItem.navigationBarMinimization.minimizationBehavior = .never
         }
 
+        menuPlus?.updatePlusButtonVisibility(for: viewController, animation: false)
         Task { @MainActor in
-            if let viewController = viewController as? NCFiles {
-                menuPlus?.hiddenPlusButton(isEditMode: viewController.isEditMode, isSearchingMode: viewController.isSearchingMode, animation: false)
-            } else {
-                menuPlus?.hiddenPlusButton(true, animation: false)
-            }
             setNavigationBarAppearance()
             await updateNavigationMenu()
             configureSidebarButton()
@@ -262,11 +266,30 @@ class NCMainNavigationController: UINavigationController, UINavigationController
     }
 
     /// Shares UIKit's overflow button with navigation items that no longer fit in the bar.
+    ///
+    /// Replacing `additionalOverflowItems` closes the overflow menu if the user has it open,
+    /// and the option menu is rebuilt on every data reload. So the overflow element is installed
+    /// once and reads the latest menu from `optionMenus` each time it opens.
     func setOptionMenu(_ menu: UIMenu?, for navigationItem: UINavigationItem) {
-        navigationItem.additionalOverflowItems = menu.map { menu in
-            UIDeferredMenuElement.uncached { completion in
-                completion(menu.children)
+        guard let menu else {
+            optionMenus.removeObject(forKey: navigationItem)
+            navigationItem.additionalOverflowItems = nil
+            return
+        }
+
+        let isInstalled = navigationItem.additionalOverflowItems != nil && optionMenus.object(forKey: navigationItem) != nil
+        optionMenus.setObject(menu, forKey: navigationItem)
+        guard !isInstalled else {
+            return
+        }
+
+        navigationItem.additionalOverflowItems = UIDeferredMenuElement.uncached { [weak self, weak navigationItem] completion in
+            guard let navigationItem,
+                  let menu = self?.optionMenus.object(forKey: navigationItem) else {
+                completion([])
+                return
             }
+            completion(menu.children)
         }
     }
 
@@ -368,7 +391,7 @@ class NCMainNavigationController: UINavigationController, UINavigationController
     }
 }
 
-private final class NCMenuPlusButton: UIButton {
+private final class NCMenuPlusButton: NCMenuButton {
     // Keep hit testing so taps don't fall through if the button is disabled, hidden or low alpha.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let view = super.hitTest(point, with: event) {

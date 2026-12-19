@@ -74,6 +74,9 @@ final class XeniaRestrictedLoginModel {
     @ObservationIgnored private let onServerError: ServerErrorHandler?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
 
+    /// The server the running login flow was started on, which the account must be on as well.
+    @ObservationIgnored private var flowServerURL: URL?
+
     /// Matches the lifetime of a login flow token on the server.
     private static let pollingTimeout: Duration = .seconds(20 * 60)
 
@@ -95,7 +98,7 @@ final class XeniaRestrictedLoginModel {
 
     func logIn() {
         guard let serverURL = URL(string: serverAddress), serverURL.scheme?.lowercased() == "https" else {
-            present(error: NSLocalizedString("_login_url_error_", comment: ""))
+            present(error: NSLocalizedString("_login_url_error_", value: "URL error, please verify your server URL", comment: ""))
             return
         }
 
@@ -105,6 +108,7 @@ final class XeniaRestrictedLoginModel {
     private func start(serverURL: URL) {
         loginTask?.cancel()
         isActive = true
+        flowServerURL = serverURL
 
         loginTask = Task {
             let options = NKRequestOptions(customUserAgent: userAgent)
@@ -202,6 +206,14 @@ final class XeniaRestrictedLoginModel {
     }
 
     private func complete(_ credentials: Credentials) {
+        // The polling result and the callback come from the server and the login page: never create an account on
+        // a host other than the server the flow was started on or the sign-in hosts (XEN-525, QA nit from XEN-526).
+        guard let flowServerURL, Self.isAcceptedAccountHost(credentials.host, serverURL: flowServerURL, policy: policy) else {
+            nkLog(error: "Xenia login: refused an account on \(credentials.host.absoluteString), not the sign-in server.")
+            endLogin(NKError.urlError)
+            return
+        }
+
         loginTask?.cancel()
         loginTask = nil
         loginPage = nil
@@ -226,6 +238,7 @@ final class XeniaRestrictedLoginModel {
     func cancel() {
         loginTask?.cancel()
         loginTask = nil
+        flowServerURL = nil
         loginPage = nil
         isActive = false
     }
@@ -254,6 +267,22 @@ final class XeniaRestrictedLoginModel {
         }
 
         return policy.allows(url, isMainFrame: isMainFrame) ? .allow : .cancel
+    }
+
+    ///
+    /// Whether an account may be created on `host`: HTTPS, and either the host of the server the login flow was started
+    /// on or a host the sign-in policy allows. Paths are not compared, a Nextcloud may live in a subdirectory.
+    ///
+    nonisolated static func isAcceptedAccountHost(_ host: URL, serverURL: URL, policy: NCWebNavigationPolicy) -> Bool {
+        guard host.scheme?.lowercased() == "https", let accountHost = host.host?.lowercased(), !accountHost.isEmpty else {
+            return false
+        }
+
+        if accountHost == serverURL.host?.lowercased() {
+            return true
+        }
+
+        return policy.allows(host, isMainFrame: true)
     }
 
     ///

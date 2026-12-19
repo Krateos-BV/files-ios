@@ -34,7 +34,7 @@ class NCContextMenuViewer: NSObject {
         self.sender = sender
     }
 
-    func viewMenu() -> UIMenu? {
+    func viewMenu(preferredTopElementSize: UIMenu.ElementSize = .medium, onToggleFavorite: (() -> Void)? = nil) -> UIMenu? {
         guard let controller,
               let capabilities = NCNetworking.shared.capabilities[metadata.account] else {
             return nil
@@ -70,8 +70,8 @@ class NCContextMenuViewer: NSObject {
             )
         }
 
-        if !metadata.lock {
-            topMenuItems.append(NCContextMenuActions.favorite(metadata: metadata))
+        if onToggleFavorite != nil || !metadata.lock {
+            topMenuItems.append(NCContextMenuActions.favorite(metadata: metadata, onToggle: onToggleFavorite))
         }
 
         if !webView {
@@ -90,8 +90,13 @@ class NCContextMenuViewer: NSObject {
                 presenter: viewController ?? controller,
                 windowScene: windowScene
             ) { [weak viewController = self.viewController] renamedMetadata in
-                (viewController as? NCVideoAVPlayerViewController)?.updateMetadata(renamedMetadata)
-                (viewController as? NCVideoVLCViewController)?.updateMetadata(renamedMetadata)
+                if let player = viewController as? NCVideoAVPlayerViewController,
+                   let model = player.mediaViewerModel {
+                    player.updateMetadata(model.viewerItem(from: renamedMetadata))
+                } else if let player = viewController as? NCVideoVLCViewController,
+                          let model = player.mediaViewerModel {
+                    player.updateMetadata(model.viewerItem(from: renamedMetadata))
+                }
             })
         }
 
@@ -101,9 +106,9 @@ class NCContextMenuViewer: NSObject {
         }
 
         if !webView,
-           metadata.isImage,
-           utilityFileSystem.fileSizeIfExists(metadata) {
-            editingActions.append(makeModifyPhoto())
+           metadata.isModifiableWithQuickLook,
+           NCNetworking.shared.isOnline || utilityFileSystem.fileSizeIfExists(metadata) {
+            editingActions.append(makeModifyWithQuickLook())
         }
 
         if !webView,
@@ -125,12 +130,12 @@ class NCContextMenuViewer: NSObject {
 
         if !webView,
            metadata.isDeletable {
-            deleteActions.append(NCContextMenuActions.delete(metadatas: [metadata], controller: controller, presentViewController: viewController))
+            deleteActions.append(NCContextMenuActions.delete(metadata: metadata, controller: controller, presentViewController: viewController))
         }
 
         var finalMenuElements: [UIMenuElement] = []
 
-        if let topMenu = NCContextMenuActions.inlineMenu(children: topMenuItems, preferredElementSize: .medium) {
+        if let topMenu = NCContextMenuActions.inlineMenu(children: topMenuItems, preferredElementSize: preferredTopElementSize) {
             finalMenuElements.append(topMenu)
         }
 
@@ -288,12 +293,19 @@ class NCContextMenuViewer: NSObject {
         ]
     }
 
-    private func makeModifyPhoto() -> UIAction {
+    private func makeModifyWithQuickLook() -> UIAction {
         return UIAction(
-            title: NSLocalizedString("_modify_", comment: ""),
+            title: NSLocalizedString("_edit_", comment: ""),
             image: utility.loadImage(named: "pencil.tip.crop.circle", colors: [NCBrandColor.shared.iconImageColor])
         ) { _ in
             Task {
+                if !self.utilityFileSystem.fileSizeIfExists(self.metadata) {
+                    // Only a preview is on the device: let the media viewer download the original first.
+                    guard let viewer = self.viewController as? NCMediaViewerHostingController,
+                          await viewer.downloadOriginalForEditing(self.metadata) else {
+                        return
+                    }
+                }
                 await NCNetworking.shared.transferDispatcher.notifyAllDelegates { delegate in
                     delegate.transferChange(
                         networkingStatus: NCGlobal.shared.networkingStatusDownloaded,

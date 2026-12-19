@@ -16,6 +16,7 @@ class NCViewerPDF: UIViewController, NCViewerPDFSearchDelegate {
 
     private let appDelegate = (UIApplication.shared.delegate as? AppDelegate)!
     private var filePath = ""
+    private var documentModificationDate: Date?
 
     private var pdfView = PDFView()
     private var pdfThumbnailScrollView = UIScrollView()
@@ -60,6 +61,7 @@ class NCViewerPDF: UIViewController, NCViewerPDFSearchDelegate {
                                                                              userId: metadata.userId,
                                                                              urlBase: metadata.urlBase)
             pdfDocument = PDFDocument(url: URL(fileURLWithPath: filePath))
+            documentModificationDate = fileModificationDate()
 
             navigationItem.rightBarButtonItem = UIBarButtonItem(
                 image: NCImageCache.shared.getImageButtonMore(),
@@ -134,11 +136,7 @@ class NCViewerPDF: UIViewController, NCViewerPDFSearchDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
 
-        if #available(iOS 18.0, *) {
-            tabBarController?.setTabBarHidden(true, animated: true)
-        } else {
-            tabBarController?.tabBar.isHidden = true
-        }
+        tabBarController?.hide()
 
         // PDF THUMBNAIL
 
@@ -247,17 +245,14 @@ class NCViewerPDF: UIViewController, NCViewerPDFSearchDelegate {
             await NCNetworking.shared.transferDispatcher.addDelegate(self)
         }
 
+        reloadDocumentIfChanged()
         showTip()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
 
-        if #available(iOS 18.0, *) {
-            tabBarController?.setTabBarHidden(false, animated: true)
-        } else {
-            tabBarController?.tabBar.isHidden = false
-        }
+        tabBarController?.show()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -301,7 +296,7 @@ class NCViewerPDF: UIViewController, NCViewerPDFSearchDelegate {
 
     @objc func goToPage() {
         guard let pdfDocument = pdfView.document else { return }
-        let alertMessage = NSString(format: NSLocalizedString("_this_document_has_%@_pages_", comment: "") as NSString, "\(pdfDocument.pageCount)") as String
+        let alertMessage = NSString(format: NSLocalizedString("_this_document_has_pages_", comment: "") as NSString, "\(pdfDocument.pageCount)") as String
         let alertController = UIAlertController(title: NSLocalizedString("_go_to_page_", comment: ""), message: alertMessage, preferredStyle: .alert)
 
         alertController.addAction(UIAlertAction(title: NSLocalizedString("_cancel_", comment: ""), style: .cancel, handler: nil))
@@ -517,10 +512,40 @@ extension NCViewerPDF: EasyTipViewDelegate {
     }
 }
 
+extension NCViewerPDF {
+    private func fileModificationDate() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: filePath))?[.modificationDate] as? Date
+    }
+
+    private func reloadDocument() {
+        documentModificationDate = fileModificationDate()
+        pdfDocument = PDFDocument(url: URL(fileURLWithPath: filePath))
+        pdfView.document = pdfDocument
+        pdfView.layoutDocumentView()
+    }
+
+    /// Shows the new content when the local copy was replaced, for example after saving an edit made with QuickLook.
+    private func reloadDocumentIfChanged() {
+        guard !filePath.isEmpty,
+              let date = fileModificationDate(),
+              date != documentModificationDate else {
+            return
+        }
+        reloadDocument()
+    }
+}
+
 extension NCViewerPDF: NCTransferDelegate {
     func transferReloadData(serverUrl: String?) { }
 
-    func transferReloadDataSource(serverUrl: String?, requestData: Bool, status: Int?) { }
+    func transferReloadDataSource(serverUrl: String?, requestData: Bool, status: Int?) {
+        Task { @MainActor in
+            guard serverUrl == nil || serverUrl == self.metadata?.serverUrl else {
+                return
+            }
+            self.reloadDocumentIfChanged()
+        }
+    }
 
     func transferProgressDidUpdate(progress: Float, totalBytes: Int64, totalBytesExpected: Int64, fileName: String, serverUrl: String) { }
 
@@ -534,31 +559,47 @@ extension NCViewerPDF: NCTransferDelegate {
                         error: NKError) {
         Task {@MainActor in
             guard self.metadata?.serverUrl == serverUrl,
-                  let metadata = await NCManageDatabase.shared.getMetadataFromOcIdAsync(ocId),
-                  self.metadata?.fileNameView == metadata.fileNameView
+                  let metadata = await NCManageDatabase.shared.getMetadataFromOcIdAsync(ocId)
             else {
                 return
             }
+            let matchesCurrentFileName = self.metadata?.fileNameView == metadata.fileNameView
 
             switch networkingStatus {
+            // RENAME
+            case NCGlobal.shared.networkingStatusRename:
+                // Networking has already finalized or rolled back the rename in the database.
+                guard self.metadata?.account == account,
+                      self.metadata?.ocId == ocId,
+                      metadata.account == account,
+                      metadata.status != NCGlobal.shared.metadataStatusWaitRename,
+                      self.metadata?.fileNameView != metadata.fileNameView
+                else {
+                    return
+                }
+
+                self.metadata = metadata
+                self.filePath = NCUtilityFileSystem().getDirectoryProviderStorageOcId(metadata.ocId,
+                                                                                     fileName: metadata.fileNameView,
+                                                                                     userId: metadata.userId,
+                                                                                     urlBase: metadata.urlBase)
+                self.navigationItem.setBidiSafeTitle(metadata.fileNameView)
             // DELETE
-            case NCGlobal.shared.networkingStatusDelete:
+            case NCGlobal.shared.networkingStatusDelete where matchesCurrentFileName:
                 if error == .success,
                    ocId == self.metadata?.ocId {
                     self.navigationController?.popViewController(animated: true)
                 }
             // UPLOAD
-            case NCGlobal.shared.networkingStatusUploading:
+            case NCGlobal.shared.networkingStatusUploading where matchesCurrentFileName:
                 NCActivityIndicator.shared.start()
-            case NCGlobal.shared.networkingStatusUploaded:
+            case NCGlobal.shared.networkingStatusUploaded where matchesCurrentFileName:
                 NCActivityIndicator.shared.stop()
                 if error == .success {
-                    self.pdfDocument = PDFDocument(url: URL(fileURLWithPath: self.filePath))
-                    self.pdfView.document = self.pdfDocument
-                    self.pdfView.layoutDocumentView()
+                    self.reloadDocument()
                 }
             // FAVORITE
-            case NCGlobal.shared.networkingStatusFavorite:
+            case NCGlobal.shared.networkingStatusFavorite where matchesCurrentFileName:
                 if self.metadata?.ocId == ocId {
                     self.metadata = metadata
                 }

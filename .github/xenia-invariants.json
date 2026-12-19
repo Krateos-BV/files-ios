@@ -17,6 +17,12 @@
     {"file": "iOSClient/Settings/Helpers/XeniaRestrictedLoginModel.swift", "contains": "policy: NCWebNavigationPolicy = .login",
      "why": "Xenia sign-in keeps the login web view on the sign-in hosts (XEN-526)"},
     {"file": "iOSClient/Settings/Helpers/XeniaRestrictedLoginView.swift", "contains": "XeniaRestrictedLoginModel.decision(for:",
-     "why": "the login web view routes every navigation through the policy (XEN-526)"}
+     "why": "the login web view routes every navigation through the policy (XEN-526)"},
+    {"file": "iOSClient/Login/NCAccountSetupView.swift", "contains": "} else if NCBrandOptions.shared.use_restricted_login_web_view {\n                // Xenia (XEN-382, XEN-526)",
+     "why": "the account setup shows the Xenia sign-in, not ServerAddressView, while the lock is on (XEN-525)"},
+    {"file": "iOSClient/Login/NCAccountSetupView.swift", "contains": "XeniaRestrictedLoginView(",
+     "why": "the account setup shows the Xenia sign-in, not ServerAddressView, while the lock is on (XEN-525)"},
+    {"file": "iOSClient/Settings/Helpers/XeniaRestrictedLoginModel.swift", "contains": "Self.isAcceptedAccountHost(credentials.host, serverURL: flowServerURL, policy: policy)",
+     "why": "an account is only created on the sign-in server (XEN-525)"}
   ]
 }

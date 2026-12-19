@@ -306,7 +306,7 @@ extension NCCreateFormUploadConflict: UITableViewDataSource {
             cell.switchAlreadyExistingFile.onTintColor = NCBrandColor.shared.getElement(account: metadataNewFile.account)
             cell.ocId = metadataNewFile.ocId
             cell.delegate = self
-            cell.setBidiSafeFilename(metadataNewFile.fileNameView, isDirectory: metadataNewFile.directory, titleLabel: cell.labelFileName, extensionLabel: cell.labelExtensionFileName)
+            cell.labelFileName.setFilename(metadataNewFile.fileNameView, isDirectory: metadataNewFile.directory)
             cell.labelDetailAlreadyExistingFile.text = ""
             cell.labelDetailNewFile.text = ""
 
@@ -445,7 +445,7 @@ extension NCCreateFormUploadConflict: UITableViewDataSource {
                 do {
                     if metadataNewFile.classFile == NKTypeClassFile.image.rawValue {
                         // preserver memory especially for very large files in Share extension
-                        if let image = UIImage.downsample(
+                        if let image = UIImage.thumbnail(
                             imageAt: URL(fileURLWithPath: filePathNewFile),
                             to: cell.imageNewFile.frame.size,
                             scale: cell.imageNewFile.traitCollection.displayScale

@@ -16,12 +16,12 @@ struct XeniaRestrictedLoginView: View {
 
     private let backgroundColor: Color
     private let brandImage: Image
-    private let onCancel: (() -> Void)?
+    private let onCancel: (@MainActor () -> Void)?
 
     init(backgroundColor: Color,
          brandImage: Image,
          userAgent: String?,
-         onCancel: (() -> Void)? = nil,
+         onCancel: (@MainActor () -> Void)? = nil,
          onServerError: XeniaRestrictedLoginModel.ServerErrorHandler? = nil,
          addAccount: @escaping XeniaRestrictedLoginModel.AddAccountHandler) {
         self.backgroundColor = backgroundColor
@@ -59,7 +59,7 @@ struct XeniaRestrictedLoginView: View {
                                 ProgressView()
                                     .tint(backgroundColor)
                             } else {
-                                Text(NSLocalizedString("_log_in_", comment: ""))
+                                Text(NSLocalizedString("_log_in_", value: "Log in", comment: ""))
                                     .font(.headline)
                             }
                         }
