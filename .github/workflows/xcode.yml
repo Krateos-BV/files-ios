@@ -4,11 +4,20 @@
 name: Build and test main target
 
 on:
+<<<<<<< HEAD
   push:
     branches:
       - master
       - main
       - develop
+=======
+  # Pull requests are already tested before they merge, so pushes to master do not run again:
+  # those runs only kept the shared macOS runners busy while pull requests waited.
+  # A nightly run on master still catches problems that only show up after merging.
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+>>>>>>> upstream/master
   pull_request:
     types:
       - synchronize
@@ -20,6 +29,14 @@ on:
       - main
       - develop
 
+<<<<<<< HEAD
+=======
+# Cancel superseded runs of the same pull request or branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+>>>>>>> upstream/master
 env:
   PROJECT: Nextcloud.xcodeproj
   DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2

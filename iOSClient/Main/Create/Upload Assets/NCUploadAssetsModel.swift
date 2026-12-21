@@ -147,7 +147,8 @@ class NCUploadAssetsModel: ObservableObject, NCCreateFormUploadConflictDelegate 
         self.tempAssets = tempAssets
         self.serverUrl = serverUrl
         self.controller = controller
-        self.saveToCameraRoll = NCPreferences().saveCameraMediaToCameraRoll
+        // A preference saved before the option was turned on must not apply.
+        self.saveToCameraRoll = !NCBrandOptions.shared.disable_save_to_photo_library && NCPreferences().saveCameraMediaToCameraRoll
 
         self.useAutoUploadFolder = keychain.getUploadUseAutoUploadFolder(account: session.account)
         self.useAutoUploadSubFolder = keychain.getUploadUseAutoUploadSubFolder(account: session.account)
@@ -334,6 +335,8 @@ class NCUploadAssetsModel: ObservableObject, NCCreateFormUploadConflictDelegate 
                         metadata.isExtractFile = true
                         metadata.size = utilityFileSystem.getFileSize(filePath: fileNamePath)
                         metadata.creationDate = asset.creationDate as? NSDate ?? (Date() as NSDate)
+                        // The Media timeline sorts by capture date: start from the asset's until the server sends its own.
+                        metadata.datePhotosOriginal = metadata.creationDate
                         metadata.date = asset.modificationDate as? NSDate ?? (Date() as NSDate)
                     } catch {}
                 }
