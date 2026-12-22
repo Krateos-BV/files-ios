@@ -193,11 +193,17 @@ jobs:
           exit 1
         fi
 
-    # TEMPORARY (XEN-556): remove before merge.
-    - name: Diagnose machine load before the tests
+    # Xenia (XEN-556): right after boot the simulator keeps the Mac very busy (load average 76
+    # measured). Give it up to 5 minutes to calm down before the first UI test.
+    - name: Wait for the simulator to settle
       run: |
-        uptime
-        ps -Arcwwxo pid,%cpu,comm | head -15
+        limit=$(( $(sysctl -n hw.ncpu) * 2 ))
+        for _ in $(seq 1 30); do
+          load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+          echo "1-minute load $load (limit $limit)"
+          [ "$load" -le "$limit" ] && break
+          sleep 10
+        done
 
     - name: Run Xcode Test
       timeout-minutes: 25
