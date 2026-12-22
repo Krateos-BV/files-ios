@@ -63,6 +63,9 @@ class BaseUIXCTestCase: XCTestCase {
     func logIn(usingAppConfig: Bool = false) async throws {
         let continueOnboarding = app.buttons["continueOnboarding"]
         let serverAddress = app.textFields["serverAddress"].firstMatch
+        // Xenia (XEN-526): the restricted sign-in replaces ServerAddressView, also in UI tests.
+        // It still runs the app-config login that the passcode tests use (XEN-333).
+        let xeniaLogIn = app.buttons["xeniaLogIn"].firstMatch
         let deadline = Date().addingTimeInterval(30)
         // Startup can restore the main interface after the first accessibility snapshot.
         // Wait for any destination; the onboarding only shows until it was continued once.
@@ -70,14 +73,15 @@ class BaseUIXCTestCase: XCTestCase {
             if app.buttons["openSidebar"].exists || app.buttons["accountSwitcher"].exists {
                 return
             }
-            if (continueOnboarding.exists && continueOnboarding.isHittable) || serverAddress.exists {
+            if (continueOnboarding.exists && continueOnboarding.isHittable) || serverAddress.exists || (usingAppConfig && xeniaLogIn.exists) {
                 break
             }
-            try await Task.sleep(for: .milliseconds(250))
+            // Each query snapshots the app on its main thread; polling faster starves the login flow (XEN-293, XEN-333).
+            try await Task.sleep(for: .seconds(1))
         } while Date() < deadline
         if continueOnboarding.exists {
             continueOnboarding.tap()
-        } else if !serverAddress.exists {
+        } else if !serverAddress.exists && !(usingAppConfig && xeniaLogIn.exists) {
             attachAuthenticationDiagnostics()
             throw UITestError.waitForExistence(serverAddress)
         }

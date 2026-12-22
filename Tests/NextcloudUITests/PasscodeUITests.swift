@@ -289,11 +289,17 @@ final class PasscodeUITests: BaseUIXCTestCase {
         // Relaunch without setup flags so they cannot hide an incomplete reset.
         app.launchArguments = languageArguments
         app.launch()
-        // Xenia: with use_restricted_login_web_view the login is the Xenia sign-in (XEN-525), which has a log in
-        // button and no server address field.
-        XCTAssertTrue(app.textFields["serverAddress"].firstMatch.waitForExistence(timeout: TestConstants.controlExistenceTimeout)
-                      || app.buttons["continueOnboarding"].exists
-                      || app.buttons["xeniaLogIn"].exists)
+        // Xenia (XEN-526, XEN-333): the reset can land on the Xenia sign-in instead of ServerAddressView.
+        let loginScreen = NSPredicate { [app] _, _ in
+            MainActor.assumeIsolated {
+                guard let app else { return false }
+                return app.textFields["serverAddress"].firstMatch.exists
+                    || app.buttons["continueOnboarding"].exists
+                    || app.buttons["xeniaLogIn"].exists
+            }
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: loginScreen, object: nil)],
+                                      timeout: TestConstants.controlExistenceTimeout), .completed)
         XCTAssertFalse(title.exists, "The app reset must remove the stored passcode.")
     }
 
