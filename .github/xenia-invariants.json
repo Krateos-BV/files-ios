@@ -12,6 +12,8 @@
                      "Action Assistant", "BackgroundUploadExtension"]
   },
   "required_text": [
+    {"file": "Brand/NCBrand.swift", "contains": "pushNotificationServerProxy = \"https://push.xeniacloud.eu\"", "why": "push goes through the XeniaCloud relay (XEN-120)"},
+    {"file": "Brand/NCBrand.swift", "contains": "\"Mozilla/5.0 (iOS) Nextcloud-iOS/", "why": "the server and the push relay tell Files from Talk by this user agent (XEN-120)"},
     {"file": "Brand/NCBrand.swift", "contains": "var use_restricted_login_web_view: Bool = true",
      "why": "sign-in lock is on (XEN-382, App Review 3.1.1)"},
     {"file": "iOSClient/Settings/Helpers/XeniaRestrictedLoginModel.swift", "contains": "policy: NCWebNavigationPolicy = .login",
