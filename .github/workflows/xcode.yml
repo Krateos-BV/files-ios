@@ -193,6 +193,12 @@ jobs:
           exit 1
         fi
 
+    # TEMPORARY (XEN-556): remove before merge.
+    - name: Diagnose machine load before the tests
+      run: |
+        uptime
+        ps -Arcwwxo pid,%cpu,comm | head -15
+
     - name: Run Xcode Test
       timeout-minutes: 25
       shell: bash
@@ -215,6 +221,16 @@ jobs:
         -default-test-execution-time-allowance 600 \
         -maximum-test-execution-time-allowance 600 \
         -resultBundlePath "TestResult.xcresult"
+
+    # TEMPORARY (XEN-556): remove before merge.
+    - name: Diagnose failed tests
+      if: ${{ failure() }}
+      run: |
+        uptime
+        ps -Arcwwxo pid,%cpu,comm | head -15
+        xcrun xcresulttool get test-results summary --path TestResult.xcresult || true
+        xcrun xcresulttool get test-results activities --path TestResult.xcresult \
+          --test-id 'PasscodeUITests/testAppLockAppearsAbovePresentedAlert()' || true
 
     - name: Upload Xcode Test Results
       uses: actions/upload-artifact@v7
