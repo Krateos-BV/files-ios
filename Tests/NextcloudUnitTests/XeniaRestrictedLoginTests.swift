@@ -122,6 +122,12 @@ struct XeniaRestrictedLoginTests {
 
     // MARK: - Brand
 
+    @Test func userAgentPassesTheServerClientVersionCheck() throws {
+        // Same shape as the server's IRequest::USER_AGENT_CLIENT_IOS; the minimum is richdocuments 12 (XEN-408).
+        let match = try #require(userAgent.wholeMatch(of: #/Mozilla/5\.0 \(iOS\) Nextcloud-iOS/([^ -]+)-Xenia/#))
+        #expect(String(match.1).compare("34.1.2", options: .numeric) != .orderedAscending)
+    }
+
     @MainActor
     @Test func defaultsComeFromTheBrand() {
         let model = XeniaRestrictedLoginModel(userAgent: nil) { _, _, _ in }
