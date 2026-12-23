@@ -6,8 +6,8 @@
 # Builds a signed archive, exports an .ipa, and uploads it to App Store
 # Connect / TestFlight.
 #
-# Unlike talk-ios/notes-ios, this repo's release runner (xcode-27) is a
-# self-hosted, PERSISTENT machine, not a fresh GitHub-hosted VM per run.
+# This repo's release runner ([self-hosted, macOS, ARM64]) is a PERSISTENT
+# machine, not a fresh GitHub-hosted VM per run.
 # Automatic signing (Cloud Managed Signing via the ASC API key, the pattern
 # talk-ios's Archive step uses) ties a Development certificate to the
 # *machine identity*, not just the account -- the first successful
@@ -27,9 +27,8 @@
 #
 # Unlike talk-ios, this project has no CocoaPods (Swift Package Manager
 # only, resolved via Nextcloud.xcodeproj/project.xcworkspace), and existing
-# CI (xcode.yml) still targets the self-hosted xcode-27 runner, so this
-# workflow does too rather than assuming XNT-229 cleared that requirement
-# for every workflow in this repo.
+# CI (xcode.yml) runs on [self-hosted, macOS, ARM64], so this workflow does
+# too.
 #
 # Secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8,
 # APPLE_DIST_CERT_P12, APPLE_DIST_CERT_PASSWORD, APPLE_PROFILE_FILES and the
