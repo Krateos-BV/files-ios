@@ -6,7 +6,8 @@ import UIKit
 import NextcloudKit
 
 let userAgent: String = {
-    let appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
+    // Xenia: not CFBundleShortVersionString. Servers compare this with upstream Nextcloud iOS versions (XEN-408).
+    let appVersion = NCBrandOptions.shared.userAgentCompatibilityVersion
     // Original Nextcloud useragent "Mozilla/5.0 (iOS) Nextcloud-iOS/\(appVersion)-Nextcloud"
     let suffixBrand = NCBrandOptions.shared.brandUserAgent.isEmpty ? "" : "-\(NCBrandOptions.shared.brandUserAgent)"
     return "Mozilla/5.0 (iOS) Nextcloud-iOS/\(appVersion)\(suffixBrand)"
@@ -63,6 +64,10 @@ final class NCBrandOptions: @unchecked Sendable {
 
     var brand: String = "Xenia Files"
     var brandUserAgent: String = "Xenia"
+    // The upstream nextcloud/ios release this fork is based on. Our CalVer app version (26.x) is below the
+    // minimum that richdocuments asks of iOS clients (34.1.2), so it hides Nextcloud Office from them.
+    // Raise it when an upstream release is merged.
+    var userAgentCompatibilityVersion: String = "35.3.1"
     var textCopyrightNextcloudiOS: String = "Xenia Files for iOS %@ © 2026"
     var textCopyrightNextcloudServer: String = "Nextcloud Server %@"
     var loginBaseUrl: String = "https://portal.xeniacloud.eu"
