@@ -228,16 +228,6 @@ jobs:
         -maximum-test-execution-time-allowance 600 \
         -resultBundlePath "TestResult.xcresult"
 
-    # TEMPORARY (XEN-556): remove before merge.
-    - name: Diagnose failed tests
-      if: ${{ failure() }}
-      run: |
-        uptime
-        ps -Arcwwxo pid,%cpu,comm | head -15
-        xcrun xcresulttool get test-results summary --path TestResult.xcresult || true
-        xcrun xcresulttool get test-results activities --path TestResult.xcresult \
-          --test-id 'PasscodeUITests/testAppLockAppearsAbovePresentedAlert()' || true
-
     - name: Upload Xcode Test Results
       uses: actions/upload-artifact@v7
       if: ${{ always() }}
