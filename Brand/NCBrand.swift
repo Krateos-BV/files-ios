@@ -168,14 +168,10 @@ final class NCBrandOptions: @unchecked Sendable {
             }
         }
 
-        // Push proxy infra, not branding (same call as talk-ios's XNT-59): the backend
-        // is still Nextcloud Server, so its push relay is what our server capabilities
-        // advertise. Previously gated on brand == "Nextcloud"; that gate broke once the
-        // brand string changed, so it's unconditional now.
+        // XeniaCloud's own push relay (XEN-120, XEN-122). Apple only accepts pushes for eu.xeniacloud.files
+        // from the team that owns it, so Nextcloud's proxy cannot deliver to this app.
         if pushNotificationServerProxy.isEmpty {
-            pushNotificationServerProxy = "https://push-notifications.nextcloud.com"
-            // DEBUG SERVER PUSH
-            // pushNotificationServerProxy = "https://c0004.customerpush.nextcloud.com"
+            pushNotificationServerProxy = "https://push.xeniacloud.eu"
         }
 
         // The upstream UI tests (BaseUIXCTestCase.logIn) tap the intro "login" button and type
