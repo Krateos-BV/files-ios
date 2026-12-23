@@ -29,53 +29,14 @@ env:
   PHP_VERSION: 8.3
 
 jobs:
-  build:
-    name: Build
-    runs-on: [self-hosted, macOS, ARM64]
-    if: github.event.pull_request.draft == false
-
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Setup Xcode
-      uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-      with:
-        xcode-version: ${{ env.XCODE_VERSION }}
-
-    - name: Make sure xcbeautify is available
-      run: |
-        # The self-hosted Mac Mini may not have xcbeautify. Fall back to plain output instead of failing.
-        if ! command -v xcbeautify >/dev/null 2>&1; then
-          mkdir -p "$RUNNER_TEMP/bin"
-          printf '#!/bin/sh\ncat\n' > "$RUNNER_TEMP/bin/xcbeautify"
-          chmod +x "$RUNNER_TEMP/bin/xcbeautify"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          echo "xcbeautify not installed on this runner; using plain xcodebuild output"
-        fi
-
-    - name: Run Xcode Build
-      run: |
-        set -o pipefail && \
-        xcodebuild build-for-testing \
-        -scheme "${{ env.SCHEME }}" \
-        -destination "${{ env.DESTINATION }}" \
-        -derivedDataPath "DerivedData" \
-        | xcbeautify --quieter
-
-    - name: Upload Build Products
-      uses: actions/upload-artifact@v7
-      with:
-        name: Nextcloud for iOS
-        path: DerivedData/Build/Products
-        retention-days: 4
-
   test:
-    name: Run Tests
+    name: Build and Run Tests
     runs-on: [self-hosted, macOS, ARM64]
-    # Xenia (XEN-333): a green run with the passcode tests takes about 25 min, and slow runner setup cut off runs at 30.
-    timeout-minutes: 60
-    needs: [build]
-
+    # Xenia (XEN-556): build and test share one job on one Mac. Passing the 572 MB build
+    # products to a second job through GitHub's artifact storage took up to 14 min to download.
+    # Xenia (XEN-333): tests with the passcode tests take about 25 min, and slow runner setup
+    # cut off runs at 30, so allow for the build (6 to 10 min) on top.
+    timeout-minutes: 75
     if: github.event.pull_request.draft == false
     
     steps:
@@ -130,6 +91,26 @@ jobs:
       uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
       with:
         xcode-version: ${{ env.XCODE_VERSION }}
+
+    - name: Make sure xcbeautify is available
+      run: |
+        # The self-hosted Mac Mini may not have xcbeautify. Fall back to plain output instead of failing.
+        if ! command -v xcbeautify >/dev/null 2>&1; then
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\ncat\n' > "$RUNNER_TEMP/bin/xcbeautify"
+          chmod +x "$RUNNER_TEMP/bin/xcbeautify"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "xcbeautify not installed on this runner; using plain xcodebuild output"
+        fi
+
+    - name: Run Xcode Build
+      run: |
+        set -o pipefail && \
+        xcodebuild build-for-testing \
+        -scheme "${{ env.SCHEME }}" \
+        -destination "${{ env.DESTINATION }}" \
+        -derivedDataPath "DerivedData" \
+        | xcbeautify --quieter
 
     - name: Put Homebrew on PATH
       # The runner service's PATH may not include Homebrew, which the PHP setup needs.
@@ -190,11 +171,6 @@ jobs:
         ./server/occ background:cron
         PHP_CLI_SERVER_WORKERS=5 php -S localhost:8080 -t server/ &
 
-    - name: Download Build
-      uses: actions/download-artifact@v8
-      with:
-        name: Nextcloud for iOS
-
     - name: Assert Nextcloud Server Status
       run: curl --fail --show-error --silent --max-time 5 --retry 5 --retry-delay 2 --retry-max-time 30 --retry-all-errors http://localhost:8080/status.php
 
@@ -217,6 +193,19 @@ jobs:
           exit 1
         fi
 
+    # Xenia (XEN-556): right after boot the simulator keeps the Mac very busy (load average 76
+    # measured). Give it up to 5 minutes to calm down before the first UI test.
+    - name: Wait for the simulator to settle
+      if: ${{ steps.passcode_changes.outputs.run == 'true' }}
+      run: |
+        limit=$(( $(sysctl -n hw.ncpu) * 2 ))
+        for _ in $(seq 1 30); do
+          load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
+          echo "1-minute load $load (limit $limit)"
+          [ "$load" -le "$limit" ] && break
+          sleep 10
+        done
+
     - name: Run Xcode Test
       timeout-minutes: 25
       shell: bash
@@ -229,7 +218,7 @@ jobs:
           test_selection+=(-skip-testing:NextcloudUITests/PasscodeUITests)
         fi
         xcodebuild test-without-building \
-        -xctestrun $(find . -type f -name "*.xctestrun") \
+        -xctestrun $(find DerivedData/Build/Products -type f -name "*.xctestrun") \
         -destination "${{ env.DESTINATION }}" \
         -derivedDataPath "DerivedData" \
         "${test_selection[@]}" \
