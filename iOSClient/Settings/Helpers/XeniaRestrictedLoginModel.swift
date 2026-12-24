@@ -65,6 +65,12 @@ final class XeniaRestrictedLoginModel {
 
     let serverAddress: String
     let userAgent: String?
+
+    /// The `User-Agent` of the request that opens a login flow, and of no other request. The server keeps it as the name
+    /// of the client: the sign-in page asks to grant it access, and the security settings list the app password
+    /// under it (XEN-606). Everything else, including push registration, needs ``userAgent``.
+    let loginClientName: String
+
     let policy: NCWebNavigationPolicy
 
     /// The scheme of the login callback URL, lowercased and without `://`.
@@ -82,12 +88,14 @@ final class XeniaRestrictedLoginModel {
 
     init(serverAddress: String = NCBrandOptions.shared.loginBaseUrl,
          userAgent: String?,
+         loginClientName: String = "\(NCBrandOptions.shared.brand) (iOS)",
          callbackScheme: String = NCBrandOptions.shared.webLoginAutenticationProtocol,
          policy: NCWebNavigationPolicy = .login,
          onServerError: ServerErrorHandler? = nil,
          addAccount: @escaping AddAccountHandler) {
         self.serverAddress = serverAddress
         self.userAgent = userAgent
+        self.loginClientName = loginClientName
         self.callbackScheme = callbackScheme.replacingOccurrences(of: "://", with: "").lowercased()
         self.policy = policy
         self.onServerError = onServerError
@@ -121,7 +129,8 @@ final class XeniaRestrictedLoginModel {
                 return
             }
 
-            let flow = await NextcloudKit.shared.getLoginFlowV2Async(serverUrl: serverURL.absoluteString, options: options)
+            let flow = await NextcloudKit.shared.getLoginFlowV2Async(serverUrl: serverURL.absoluteString,
+                                                                     options: NKRequestOptions(customUserAgent: loginClientName))
 
             guard !Task.isCancelled else { return }
 

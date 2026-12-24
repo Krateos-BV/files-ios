@@ -134,6 +134,7 @@ struct XeniaRestrictedLoginTests {
 
         #expect(model.serverAddress == NCBrandOptions.shared.loginBaseUrl)
         #expect(model.callbackScheme == "nc")
+        #expect(model.loginClientName == "Xenia Files (iOS)")
         #expect(model.policy == .login)
     }
 }
