@@ -134,28 +134,56 @@ struct XeniaRestrictedLoginWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // Appended to the user agent of WebKit, which the server recognises as a browser (XEN-632).
+        configuration.applicationNameForUserAgent = XeniaRestrictedLoginModel.applicationNameForUserAgent(NCBrandOptions.shared.brand)
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.customUserAgent = model.userAgent
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
 
-        var request = URLRequest(url: url)
-        request.setValue("true", forHTTPHeaderField: "OCS-APIRequest")
-        request.setValue(Locale.preferredLanguages.first ?? "en", forHTTPHeaderField: "Accept-Language")
-        webView.load(request)
+        context.coordinator.load(url, in: webView)
 
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    /// The address changes when a lost login flow is replaced by a new one.
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.load(url, in: webView)
+    }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         private let model: XeniaRestrictedLoginModel
 
+        /// The login page which was loaded last.
+        private var loadedURL: URL?
+
         init(model: XeniaRestrictedLoginModel) {
             self.model = model
+        }
+
+        func load(_ url: URL, in webView: WKWebView) {
+            // SwiftUI updates the view for unrelated reasons too. Loading again would throw away what the user is doing.
+            guard url != loadedURL else { return }
+
+            loadedURL = url
+
+            var request = URLRequest(url: url)
+            request.setValue("true", forHTTPHeaderField: "OCS-APIRequest")
+            request.setValue(Locale.preferredLanguages.first ?? "en", forHTTPHeaderField: "Accept-Language")
+            webView.load(request)
+        }
+
+        /// Redirects do not count, only the page they end on.
+        @objc(webView:decidePolicyForNavigationResponse:decisionHandler:)
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
+            guard model.hasLeftFlow(navigationResponse.response.url, isMainFrame: navigationResponse.isForMainFrame) else {
+                decisionHandler(.allow)
+                return
+            }
+
+            decisionHandler(.cancel)
+            model.restartLoginFlow()
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

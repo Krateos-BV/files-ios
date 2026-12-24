@@ -120,6 +120,112 @@ struct XeniaRestrictedLoginTests {
         #expect(!XeniaRestrictedLoginModel.isAcceptedAccountHost(try url(string), serverURL: serverURL, policy: .login))
     }
 
+    // MARK: - Lost login flow (XEN-632)
+
+    private func pages(_ loginURL: String = "https://portal.xeniacloud.eu/index.php/login/v2/flow/token") throws -> XeniaLoginFlowPages {
+        try #require(XeniaLoginFlowPages(loginURL: url(loginURL), pathPrefixes: XeniaRestrictedLoginModel.flowPathPrefixes))
+    }
+
+    @Test(arguments: [
+        "https://portal.xeniacloud.eu/index.php/login/v2/flow",
+        "https://portal.xeniacloud.eu/login/v2/grant?stateToken=x",
+        "https://portal.xeniacloud.eu/index.php/login",
+        "https://portal.xeniacloud.eu/index.php/apps/user_oidc/code?code=x",
+        "https://auth.xeniacloud.eu/if/flow/default-authentication-flow/"
+    ])
+    func signInPagesBelongToTheFlow(_ string: String) throws {
+        #expect(try pages().contains(url(string)))
+    }
+
+    @Test(arguments: [
+        "https://portal.xeniacloud.eu/",
+        "https://portal.xeniacloud.eu/index.php",
+        "https://portal.xeniacloud.eu/index.php/apps/dashboard/",
+        "https://portal.xeniacloud.eu/index.php/apps/files/",
+        "https://portal.xeniacloud.eu/index.php/unsupported",
+        "https://portal.xeniacloud.eu/index.php/loginX"
+    ])
+    func signedInPagesDoNotBelongToTheFlow(_ string: String) throws {
+        #expect(try !pages().contains(url(string)))
+    }
+
+    @Test func flowPagesKnowAServerInASubdirectory() throws {
+        let pages = try pages("https://example.com/cloud/index.php/login/v2/flow/token")
+
+        #expect(try pages.contains(url("https://example.com/cloud/login")))
+        #expect(try !pages.contains(url("https://example.com/login")))
+    }
+
+    @Test func webViewKeepsABrowserUserAgent() {
+        let suffix = XeniaRestrictedLoginModel.applicationNameForUserAgent("Xenia Files", version: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0))
+
+        #expect(suffix == "Version/27.2 Mobile/15E148 Safari/604.1 Xenia Files")
+    }
+
+    /// Counts the login flows a fake server hands out. Its polls stay pending.
+    @MainActor
+    private final class FakeServer {
+        private(set) var flows = 0
+
+        var server: XeniaRestrictedLoginModel.Server {
+            .init(checkStatus: { _, _ in nil },
+                  requestFlow: { serverURL, _ in
+                      self.flows += 1
+                      let login = serverURL.appending(path: "index.php/login/v2/flow/\(self.flows)")
+                      return .success(.init(token: "token", endpoint: "endpoint", login: login))
+                  },
+                  poll: { _, _, _ in nil })
+        }
+    }
+
+    @MainActor
+    private func waitForPage(_ model: XeniaRestrictedLoginModel, endingIn flow: String) async throws {
+        for _ in 0..<500 where model.loginPage?.lastPathComponent != flow {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        try #require(model.loginPage?.lastPathComponent == flow)
+    }
+
+    @MainActor
+    @Test func aLostFlowIsStartedAgainAtMostTwice() async throws {
+        let fake = FakeServer()
+        let model = XeniaRestrictedLoginModel(userAgent: nil, server: fake.server) { _, _, _ in }
+        let dashboard = try url("https://portal.xeniacloud.eu/index.php/apps/dashboard/")
+
+        model.logIn()
+        try await waitForPage(model, endingIn: "1")
+        #expect(model.hasLeftFlow(dashboard, isMainFrame: true))
+        #expect(!model.hasLeftFlow(dashboard, isMainFrame: false))
+
+        model.restartLoginFlow()
+        try await waitForPage(model, endingIn: "2")
+
+        model.restartLoginFlow()
+        try await waitForPage(model, endingIn: "3")
+
+        model.restartLoginFlow()
+        #expect(model.loginPage == nil)
+        #expect(!model.isActive)
+        #expect(model.isPresentingAlert)
+        #expect(fake.flows == 3)
+
+        // A new attempt starts counting again.
+        model.logIn()
+        try await waitForPage(model, endingIn: "4")
+        model.restartLoginFlow()
+        try await waitForPage(model, endingIn: "5")
+        model.cancel()
+    }
+
+    /// WebKit skips a delegate method whose signature does not match without saying so.
+    @MainActor
+    @Test func webViewAsksBeforeShowingAPage() {
+        let coordinator = XeniaRestrictedLoginWebView.Coordinator(model: XeniaRestrictedLoginModel(userAgent: nil) { _, _, _ in })
+
+        #expect(coordinator.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationResponse:decisionHandler:")))
+    }
+
     // MARK: - Brand
 
     @Test func userAgentPassesTheServerClientVersionCheck() throws {

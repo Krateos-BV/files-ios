@@ -14,6 +14,9 @@ import SwiftUI
 /// reach plans or pricing from the sign-in screen (XEN-382), so Xenia Files uses this model and
 /// ``XeniaRestrictedLoginView`` instead whenever `NCBrandOptions.use_restricted_login_web_view` is on.
 ///
+/// A login which lost its flow ends on the signed-in web interface and never grants an app password, so showing such a
+/// page starts a new flow in the same web view, see ``hasLeftFlow(_:isMainFrame:)`` (XEN-632).
+///
 /// The model knows nothing about accounts: the host creates the account in ``AddAccountHandler`` and may resolve a
 /// failed server check (certificate trust, http fallback) in ``ServerErrorHandler``.
 ///
@@ -50,6 +53,19 @@ final class XeniaRestrictedLoginModel {
         let password: String
     }
 
+    struct LoginFlow: Sendable {
+        let token: String
+        let endpoint: String
+        let login: URL
+    }
+
+    /// The requests of a login to the server, replaced in tests.
+    struct Server {
+        var checkStatus: @MainActor (_ serverURL: URL, _ userAgent: String?) async -> NKError?
+        var requestFlow: @MainActor (_ serverURL: URL, _ clientName: String) async -> Result<LoginFlow, NKError>
+        var poll: @MainActor (_ token: String, _ endpoint: String, _ userAgent: String?) async -> Credentials?
+    }
+
     // MARK: - State observed by the view
 
     /// Whether a login is running, which disables the log in button.
@@ -76,9 +92,16 @@ final class XeniaRestrictedLoginModel {
     /// The scheme of the login callback URL, lowercased and without `://`.
     let callbackScheme: String
 
+    @ObservationIgnored private let server: Server
     @ObservationIgnored private let addAccount: AddAccountHandler
     @ObservationIgnored private let onServerError: ServerErrorHandler?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
+
+    /// Requests the new flow which replaces a lost one.
+    @ObservationIgnored private var restartTask: Task<Void, Never>?
+
+    /// How often the running login was started again because the web view left its flow.
+    @ObservationIgnored private var restartCount = 0
 
     /// The server the running login flow was started on, which the account must be on as well.
     @ObservationIgnored private var flowServerURL: URL?
@@ -86,12 +109,19 @@ final class XeniaRestrictedLoginModel {
     /// Matches the lifetime of a login flow token on the server.
     private static let pollingTimeout: Duration = .seconds(20 * 60)
 
+    /// A server which never leads back to the flow must not restart it forever.
+    static let maximumRestarts = 2
+
+    /// The paths of the server which belong to signing in, relative to the installation and without `index.php`.
+    static let flowPathPrefixes = ["/login", "/apps/user_oidc"]
+
     init(serverAddress: String = NCBrandOptions.shared.loginBaseUrl,
          userAgent: String?,
          loginClientName: String = "\(NCBrandOptions.shared.brand) (iOS)",
          callbackScheme: String = NCBrandOptions.shared.webLoginAutenticationProtocol,
          policy: NCWebNavigationPolicy = .login,
          onServerError: ServerErrorHandler? = nil,
+         server: Server = .nextcloud,
          addAccount: @escaping AddAccountHandler) {
         self.serverAddress = serverAddress
         self.userAgent = userAgent
@@ -99,6 +129,7 @@ final class XeniaRestrictedLoginModel {
         self.callbackScheme = callbackScheme.replacingOccurrences(of: "://", with: "").lowercased()
         self.policy = policy
         self.onServerError = onServerError
+        self.server = server
         self.addAccount = addAccount
     }
 
@@ -115,42 +146,94 @@ final class XeniaRestrictedLoginModel {
 
     private func start(serverURL: URL) {
         loginTask?.cancel()
+        restartTask?.cancel()
+        restartTask = nil
+        restartCount = 0
         isActive = true
         flowServerURL = serverURL
 
         loginTask = Task {
-            let options = NKRequestOptions(customUserAgent: userAgent)
-            let status = await NextcloudKit.shared.getServerStatusAsync(serverUrl: serverURL.absoluteString, options: options)
+            let statusError = await server.checkStatus(serverURL, userAgent)
 
             guard !Task.isCancelled else { return }
 
-            if case .failure(let error) = status.result {
-                await recover(from: error, serverURL: serverURL)
+            if let statusError {
+                await recover(from: statusError, serverURL: serverURL)
                 return
             }
 
-            let flow = await NextcloudKit.shared.getLoginFlowV2Async(serverUrl: serverURL.absoluteString,
-                                                                     options: NKRequestOptions(customUserAgent: loginClientName))
+            let result = await server.requestFlow(serverURL, loginClientName)
 
             guard !Task.isCancelled else { return }
 
-            guard flow.error == .success,
-                  let token = flow.token,
-                  let endpoint = flow.endpoint,
-                  let login = flow.login.flatMap({ URL(string: $0) }) else {
-                endLogin(flow.error == .success ? NKError.invalidData : flow.error)
-                return
-            }
+            guard let flow = accept(result) else { return }
 
+            loginPage = flow.login
+            await poll(flow)
+        }
+    }
+
+    /// The flow to show, or `nil` after ending the login because there is none.
+    private func accept(_ result: Result<LoginFlow, NKError>) -> LoginFlow? {
+        switch result {
+        case .failure(let error):
+            endLogin(error)
+            return nil
+        case .success(let flow):
             // The login page itself must be one the policy allows, or the web view would show nothing.
-            guard policy.allows(login, isMainFrame: true) else {
-                nkLog(error: "Xenia login: the server's login page \(login.absoluteString) is outside the sign-in hosts.")
+            guard policy.allows(flow.login, isMainFrame: true) else {
+                nkLog(error: "Xenia login: the server's login page \(flow.login.absoluteString) is outside the sign-in hosts.")
                 endLogin(NKError.urlError)
-                return
+                return nil
             }
 
-            loginPage = login
-            await poll(token: token, endpoint: endpoint, options: options)
+            return flow
+        }
+    }
+
+    ///
+    /// Whether the web view is about to show a page of the server which is no longer part of signing in.
+    ///
+    func hasLeftFlow(_ url: URL?, isMainFrame: Bool) -> Bool {
+        guard isMainFrame, let url, let loginPage,
+              let pages = XeniaLoginFlowPages(loginURL: loginPage, pathPrefixes: Self.flowPathPrefixes) else {
+            return false
+        }
+
+        return !pages.contains(url)
+    }
+
+    ///
+    /// Requests a new login flow and shows it in the web view which left the previous one. The web view keeps its
+    /// session, so a user who already signed in only has to grant access.
+    ///
+    func restartLoginFlow() {
+        guard loginPage != nil, restartTask == nil, let serverURL = flowServerURL else {
+            return
+        }
+
+        guard restartCount < Self.maximumRestarts else {
+            nkLog(error: "Xenia login: the sign-in left its flow again, giving up.")
+            cancel()
+            present(error: NSLocalizedString("_xenia_login_incomplete_", value: "Sign-in could not be completed. Please try again.", comment: ""))
+            return
+        }
+
+        restartCount += 1
+
+        restartTask = Task {
+            let result = await server.requestFlow(serverURL, loginClientName)
+
+            guard !Task.isCancelled else { return }
+
+            restartTask = nil
+
+            guard let flow = accept(result) else { return }
+
+            // The previous flow is polled until here, in case it was granted after all.
+            loginTask?.cancel()
+            loginPage = flow.login
+            loginTask = Task { await poll(flow) }
         }
     }
 
@@ -176,7 +259,7 @@ final class XeniaRestrictedLoginModel {
         }
     }
 
-    private func poll(token: String, endpoint: String, options: NKRequestOptions) async {
+    private func poll(_ flow: LoginFlow) async {
         let deadline = ContinuousClock.now + Self.pollingTimeout
 
         while !Task.isCancelled {
@@ -185,15 +268,12 @@ final class XeniaRestrictedLoginModel {
                 return
             }
 
-            let result = await NextcloudKit.shared.getLoginFlowV2PollAsync(token: token, endpoint: endpoint, options: options)
+            let credentials = await server.poll(flow.token, flow.endpoint, userAgent)
 
             guard !Task.isCancelled else { return }
 
-            if result.error == .success,
-               let server = result.server.flatMap({ URL(string: $0) }),
-               let user = result.loginName,
-               let password = result.appPassword {
-                complete(Credentials(host: server, user: user, password: password))
+            if let credentials {
+                complete(credentials)
                 return
             }
 
@@ -225,6 +305,8 @@ final class XeniaRestrictedLoginModel {
 
         loginTask?.cancel()
         loginTask = nil
+        restartTask?.cancel()
+        restartTask = nil
         loginPage = nil
         isActive = true
 
@@ -247,6 +329,8 @@ final class XeniaRestrictedLoginModel {
     func cancel() {
         loginTask?.cancel()
         loginTask = nil
+        restartTask?.cancel()
+        restartTask = nil
         flowServerURL = nil
         loginPage = nil
         isActive = false
@@ -263,6 +347,15 @@ final class XeniaRestrictedLoginModel {
     }
 
     // MARK: - Pure decisions (unit tested)
+
+    ///
+    /// The part following the user agent of WebKit in the login web view. Replacing that user agent as a whole makes
+    /// Nextcloud take the web view for an unsupported browser (XEN-632). The `Version` and `Safari` tokens are needed
+    /// because WebKit's own default lacks them, and on iPad nothing else in the user agent tells the system version.
+    ///
+    nonisolated static func applicationNameForUserAgent(_ applicationName: String, version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        "Version/\(version.majorVersion).\(version.minorVersion) Mobile/15E148 Safari/604.1 \(applicationName)"
+    }
 
     ///
     /// The decision for a navigation in the login web view: the login callback URL ends the login, everything else must pass `policy`.
@@ -325,5 +418,99 @@ final class XeniaRestrictedLoginModel {
         }
 
         return Credentials(host: host, user: user, password: password)
+    }
+}
+
+extension XeniaRestrictedLoginModel.Server {
+    /// The requests as NextcloudKit sends them.
+    static var nextcloud: Self {
+        Self(checkStatus: { serverURL, userAgent in
+            let options = NKRequestOptions(customUserAgent: userAgent)
+            let status = await NextcloudKit.shared.getServerStatusAsync(serverUrl: serverURL.absoluteString, options: options)
+
+            if case .failure(let error) = status.result {
+                return error
+            }
+
+            return nil
+        }, requestFlow: { serverURL, clientName in
+            let flow = await NextcloudKit.shared.getLoginFlowV2Async(serverUrl: serverURL.absoluteString,
+                                                                     options: NKRequestOptions(customUserAgent: clientName))
+
+            guard flow.error == .success,
+                  let token = flow.token,
+                  let endpoint = flow.endpoint,
+                  let login = flow.login.flatMap({ URL(string: $0) }) else {
+                return .failure(flow.error == .success ? NKError.invalidData : flow.error)
+            }
+
+            return .success(.init(token: token, endpoint: endpoint, login: login))
+        }, poll: { token, endpoint, userAgent in
+            let options = NKRequestOptions(customUserAgent: userAgent)
+            let result = await NextcloudKit.shared.getLoginFlowV2PollAsync(token: token, endpoint: endpoint, options: options)
+
+            guard result.error == .success,
+                  let server = result.server.flatMap({ URL(string: $0) }),
+                  let user = result.loginName,
+                  let password = result.appPassword else {
+                return nil
+            }
+
+            return .init(host: server, user: user, password: password)
+        })
+    }
+}
+
+///
+/// The pages of one login flow, to notice when the login web view has ended up somewhere else. Only pages of the server
+/// which issued the flow are judged: other hosts, such as the identity provider, are left to ``NCWebNavigationPolicy``.
+/// Same rule as `LoginFlowPages` in the Krateos fork of NextcloudKit, which Xenia Notes uses (XEN-628).
+///
+struct XeniaLoginFlowPages: Sendable, Equatable {
+    private let host: String
+
+    /// The path of the server installation, without a trailing slash. Empty for a server at the root of its host.
+    private let basePath: String
+
+    private let pathPrefixes: [String]
+
+    /// Returns `nil` if `loginURL` is not a Login Flow v2 address or `pathPrefixes` is empty, so that nothing is judged.
+    init?(loginURL: URL, pathPrefixes: [String]) {
+        guard !pathPrefixes.isEmpty,
+              let host = loginURL.host?.lowercased(),
+              let flow = loginURL.path.range(of: "/login/v2/flow") else {
+            return nil
+        }
+
+        var basePath = String(loginURL.path[..<flow.lowerBound])
+
+        if basePath.hasSuffix("/index.php") {
+            basePath.removeLast("/index.php".count)
+        }
+
+        self.host = host
+        self.basePath = basePath
+        self.pathPrefixes = pathPrefixes
+    }
+
+    /// Whether showing `url` is still part of signing in.
+    func contains(_ url: URL) -> Bool {
+        guard url.host?.lowercased() == host else {
+            return true
+        }
+
+        var path = url.path
+
+        guard path.hasPrefix(basePath) else {
+            return false
+        }
+
+        path.removeFirst(basePath.count)
+
+        if path.hasPrefix("/index.php") {
+            path.removeFirst("/index.php".count)
+        }
+
+        return pathPrefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 }
