@@ -391,13 +391,13 @@ enum NCContextMenuActions {
         let image: UIImage?
 
         if !canUnlock, isLocked {
-            titleKey = String(format: NSLocalizedString("_locked_by_", comment: ""), metadata.lockOwnerDisplayName)
+            titleKey = metadata.lockedByDescription
             image = UIImage(systemName: "lock")
         } else {
             titleKey = isLocked ? "_unlock_file_" : "_lock_file_"
             image = UIImage(systemName: isLocked ? "lock.open" : "lock")
             subtitleKey = !metadata.lockOwnerDisplayName.isEmpty
-                ? String(format: NSLocalizedString("_locked_by_", comment: ""), metadata.lockOwnerDisplayName)
+                ? metadata.lockedByDescription
                 : ""
         }
 
