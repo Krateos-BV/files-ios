@@ -305,7 +305,7 @@ extension NCCollectionViewCommon {
         // Button More
         if metadata.lock == true {
             cell.setButtonMore(image: imageCache.getImageButtonMoreLock())
-            a11yValues.append(String(format: NSLocalizedString("_locked_by_", comment: ""), metadata.lockOwnerDisplayName))
+            a11yValues.append(metadata.lockedByDescription)
         } else {
             cell.setButtonMore(image: imageCache.getImageButtonMore())
         }

@@ -142,3 +142,35 @@ struct NCDocumentEditorSupportTests {
     }
 
 }
+
+/// Xenia (XEN-607): a lock held by the office editor does not show the server's editor app name.
+@Suite("Locked-by wording")
+struct XeniaLockedByTests {
+    private func locked(type: Int, editor: String, displayName: String) -> tableMetadata {
+        let metadata = tableMetadata()
+        metadata.lock = true
+        metadata.lockOwnerType = type
+        metadata.lockOwnerEditor = editor
+        metadata.lockOwnerDisplayName = displayName
+        return metadata
+    }
+
+    @Test("Office editor lock uses the app's own wording")
+    func officeEditorLock() {
+        let metadata = locked(type: NKLockType.app.rawValue, editor: "richdocuments", displayName: "Nextcloud Office (Collabora)")
+        #expect(!metadata.lockedByDescription.contains("Nextcloud"))
+        #expect(!metadata.lockedByDescription.contains("Collabora"))
+    }
+
+    @Test("A person's lock still names the person")
+    func userLock() {
+        let metadata = locked(type: 0, editor: "", displayName: "Alex Doe")
+        #expect(metadata.lockedByDescription.contains("Alex Doe"))
+    }
+
+    @Test("Another app's lock still names that app")
+    func otherAppLock() {
+        let metadata = locked(type: NKLockType.app.rawValue, editor: "text", displayName: "Text")
+        #expect(metadata.lockedByDescription.contains("Text"))
+    }
+}

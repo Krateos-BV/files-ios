@@ -126,6 +126,7 @@
 "_lock_file_"                       = "Lock file";
 "_unlock_file_"                     = "Unlock file";
 "_locked_by_"                       = "Locked by %@";
+"_locked_by_editor_"                = "Locked by the document editor";
 "_file_locked_no_override_"         = "This file is locked. It cannot be overridden.";
 "_lock_no_permissions_selected_"    = "Not allowed for some selected files or folders.";
 "_remove_file_"             = "Remove file";

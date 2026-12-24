@@ -347,6 +347,17 @@ extension tableMetadata {
         return !lock || (lockOwner == user && lockOwnerType == 0)
     }
 
+    /// Who holds the lock, as shown to the user.
+    ///
+    /// Xenia (XEN-607): for a lock held by the office editor, the server sends the editor app's name
+    /// ("Nextcloud Office (Collabora)"), so the app uses its own wording instead.
+    var lockedByDescription: String {
+        if lockOwnerType == NKLockType.app.rawValue, lockOwnerEditor == NCGlobal.shared.editorCollabora {
+            return NSLocalizedString("_locked_by_editor_", value: "Locked by the document editor", comment: "")
+        }
+        return String(format: NSLocalizedString("_locked_by_", comment: ""), lockOwnerDisplayName)
+    }
+
     /// Returns a detached (unmanaged) deep copy of the current `tableMetadata` object.
     ///
     /// - Note: Primitive properties and lists of primitive values (for example `shareType`)
